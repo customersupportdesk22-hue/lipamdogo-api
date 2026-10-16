@@ -147,6 +147,29 @@ app.post('/api/login', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ==================== PASSWORD RESET ====================
+app.post('/api/reset-password', async (req, res) => {
+  try {
+    const { phone, newPassword } = req.body;
+    if (!phone || !newPassword) {
+      return res.status(400).json({ error: 'Phone and new password required' });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    }
+
+    const existing = await pool.query('SELECT id FROM users WHERE phone = $1', [phone]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ error: 'No account found with this phone number' });
+    }
+
+    await pool.query('UPDATE users SET password_hash = $1 WHERE phone = $2', [hashPwd(newPassword), phone]);
+
+    res.json({ ok: true, message: 'Password reset successfully' });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 // ==================== PHOTO UPLOAD (rotates Cloudinary) ====================
 app.post('/api/upload-photo', async (req, res) => {
   try {
