@@ -252,9 +252,9 @@ app.post('/api/admin/products', async (req, res) => {
     if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
     const b = req.body;
     const r = await pool.query(
-      `INSERT INTO products (name, brand, category, section, price, old_price, deposit, daily, storage, screen, camera, front_camera, chipset, ram, battery, os, badge, img, img2, img3, video_url, trending, sold_out, description)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING *`,
-      [b.name, b.brand, b.category, b.section || 'phones', b.price, b.old_price || b.price, b.deposit || b.price, b.daily || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '']
+      `INSERT INTO products (name, brand, category, section, price, old_price, deposit, daily, storage, screen, camera, front_camera, chipset, ram, battery, os, badge, img, img2, img3, video_url, trending, sold_out, description, months, network, colours)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27) RETURNING *`,
+[b.name, b.brand, b.category, b.section || 'phones', b.price, b.old_price || b.price, b.deposit || b.price, b.daily || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '', b.months || 6, b.network || '', b.colours || ''] 
     );
     res.json({ product: r.rows[0] });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -266,8 +266,8 @@ app.put('/api/admin/products/:id', async (req, res) => {
     if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
     const b = req.body;
     const r = await pool.query(
-      `UPDATE products SET name=$1, brand=$2, category=$3, section=$4, price=$5, old_price=$6, deposit=$7, daily=$8, storage=$9, screen=$10, camera=$11, front_camera=$12, chipset=$13, ram=$14, battery=$15, os=$16, badge=$17, img=$18, img2=$19, img3=$20, video_url=$21, trending=$22, sold_out=$23, description=$24 WHERE id=$25 RETURNING *`,
-      [b.name, b.brand, b.category, b.section || 'phones', b.price, b.old_price || b.price, b.deposit || b.price, b.daily || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '', req.params.id]
+      `UPDATE products SET name=$1, brand=$2, category=$3, section=$4, price=$5, old_price=$6, deposit=$7, daily=$8, storage=$9, screen=$10, camera=$11, front_camera=$12, chipset=$13, ram=$14, battery=$15, os=$16, badge=$17, img=$18, img2=$19, img3=$20, video_url=$21, trending=$22, sold_out=$23, description=$24, months=$25, network=$26, colours=$27 WHERE id=$28 RETURNING *`,
+[b.name, b.brand, b.category, b.section || 'phones', b.price, b.old_price || b.price, b.deposit || b.price, b.daily || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '', b.months || 6, b.network || '', b.colours || '', req.params.id]
     );
     res.json({ product: r.rows[0] });
   } catch (e) { res.status(500).json({ error: e.message }); }
