@@ -170,6 +170,127 @@ app.post('/api/reset-password', async (req, res) => {
     res.status(500).json({ error: e.message });
   }
 });
+// ==================== ADMIN AUTH ====================
+app.post('/api/admin/setup', async (req, res) => {
+  try {
+    // Only works once — creates the first admin
+    const existing = await pool.query('SELECT id FROM admins LIMIT 1');
+    if (existing.rows.length > 0) {
+      return res.status(403).json({ error: 'Admin already exists' });
+    }
+    const { email, name, password } = req.body;
+    if (!email || !password || password.length < 6) {
+      return res.status(400).json({ error: 'Invalid email or password' });
+    }
+    const r = await pool.query(
+      'INSERT INTO admins (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, name',
+      [email, name || 'Admin', hashPwd(password)]
+    );
+    res.json({ admin: r.rows[0], message: 'Admin created successfully' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
+    const r = await pool.query('SELECT * FROM admins WHERE email = $1', [email]);
+    if (r.rows.length === 0) return res.status(401).json({ error: 'Invalid credentials' });
+    const admin = r.rows[0];
+    if (hashPwd(password) !== admin.password_hash) return res.status(401).json({ error: 'Invalid credentials' });
+    // Simple token (in production use JWT)
+    const token = 'admin_' + admin.id + '_' + Date.now();
+    res.json({ admin: { id: admin.id, email: admin.email, name: admin.name }, token });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/admin/me', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    const id = parseInt(token.split('_')[1]);
+    const r = await pool.query('SELECT id, email, name FROM admins WHERE id = $1', [id]);
+    if (r.rows.length === 0) return res.status(401).json({ error: 'Unauthorized' });
+    res.json({ admin: r.rows[0] });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ==================== ADMIN ORDERS ====================
+app.get('/api/admin/orders', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    const status = req.query.status;
+    let query = 'SELECT * FROM orders';
+    const params = [];
+    if (status && status !== 'all') {
+      query += ' WHERE status = $1';
+      params.push(status);
+    }
+    query += ' ORDER BY created_at DESC LIMIT 200';
+    const r = await pool.query(query, params);
+    res.json({ orders: r.rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/admin/orders/:id/status', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    const { status } = req.body;
+    const allowed = ['pending', 'confirmed', 'out-for-delivery', 'delivered', 'cancelled'];
+    if (!allowed.includes(status)) return res.status(400).json({ error: 'Invalid status' });
+    const r = await pool.query('UPDATE orders SET status = $1 WHERE id = $2 RETURNING *', [status, req.params.id]);
+    res.json({ order: r.rows[0] });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ==================== ADMIN PRODUCTS ====================
+app.post('/api/admin/products', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    const b = req.body;
+    const r = await pool.query(
+      `INSERT INTO products (name, brand, category, section, price, old_price, deposit, daily, storage, screen, camera, front_camera, chipset, ram, battery, os, badge, img, img2, img3, video_url, trending, sold_out, description)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING *`,
+      [b.name, b.brand, b.category, b.section || 'phones', b.price, b.old_price || b.price, b.deposit || b.price, b.daily || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '']
+    );
+    res.json({ product: r.rows[0] });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/admin/products/:id', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    const b = req.body;
+    const r = await pool.query(
+      `UPDATE products SET name=$1, brand=$2, category=$3, section=$4, price=$5, old_price=$6, deposit=$7, daily=$8, storage=$9, screen=$10, camera=$11, front_camera=$12, chipset=$13, ram=$14, battery=$15, os=$16, badge=$17, img=$18, img2=$19, img3=$20, video_url=$21, trending=$22, sold_out=$23, description=$24 WHERE id=$25 RETURNING *`,
+      [b.name, b.brand, b.category, b.section || 'phones', b.price, b.old_price || b.price, b.deposit || b.price, b.daily || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '', req.params.id]
+    );
+    res.json({ product: r.rows[0] });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.delete('/api/admin/products/:id', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    await pool.query('DELETE FROM products WHERE id = $1', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ==================== ADMIN USERS LIST ====================
+app.get('/api/admin/users', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    const r = await pool.query('SELECT id, name, phone, email, created_at FROM users ORDER BY created_at DESC LIMIT 200');
+    res.json({ users: r.rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 // ==================== PHOTO UPLOAD (rotates Cloudinary) ====================
 app.post('/api/upload-photo', async (req, res) => {
   try {
