@@ -515,14 +515,54 @@ app.post('/api/upload-video', async (req, res) => {
     res.json({ url: publicUrl, key });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-
 // ==================== TELEGRAM TEST ====================
 app.post('/api/notify/telegram', async (req, res) => {
   const { message } = req.body;
   await sendTelegram(message || 'Test message from Lipa Mdogo Mdogo');
   res.json({ ok: true });
 });
+// ==================== ADMIN: GENERATE PRODUCT IMAGE (Cloudflare Workers AI) ====================
+app.post('/api/admin/generate-image', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
 
+    const { prompt } = req.body;
+    if (!prompt) return res.status(400).json({ error: 'Prompt required' });
+
+    if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
+      return res.status(500).json({ error: 'Cloudflare credentials not configured' });
+    }
+
+    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+    const model = '@cf/black-forest-labs/flux-1-schnell';
+    const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ prompt: prompt, seed: Math.floor(Math.random() * 1000000) })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      return res.status(500).json({ error: data.errors?.[0]?.message || 'Image generation failed' });
+    }
+
+    const base64Image = data.result.image;
+    res.json({ 
+      image: `data:image/jpeg;base64,${base64Image}`,
+      source: 'cloudflare-workers-ai'
+    });
+
+  } catch (e) { 
+    res.status(500).json({ error: e.message }); 
+  }
+});
 // ==================== START ====================
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
