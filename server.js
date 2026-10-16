@@ -544,7 +544,7 @@ app.post('/api/admin/generate-image', async (req, res) => {
         'Authorization': `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ prompt: prompt, seed: Math.floor(Math.random() * 1000000) })
+      body: JSON.stringify({ prompt: prompt })
     });
 
     const data = await response.json();
