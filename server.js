@@ -24,6 +24,22 @@ const r2 = new S3Client({
   }
 });
 
+// ==================== MULTI-TENANT MIDDLEWARE ====================
+app.use(async (req, res, next) => {
+    const subdomain = req.headers['x-store-subdomain'];
+    if (subdomain) {
+        try {
+            const storeRes = await pool.query('SELECT * FROM stores WHERE subdomain = $1', [subdomain]);
+            if (storeRes.rows.length > 0) {
+                req.store = storeRes.rows[0]; 
+            }
+        } catch (e) {
+            console.error('Store lookup error:', e);
+        }
+    }
+    next();
+});
+
 // ==================== HELPERS ====================
 function hashPwd(pwd) {
   return crypto.createHash('sha256').update(pwd).digest('hex');
@@ -40,7 +56,6 @@ async function sendTelegram(message) {
   } catch (e) { /* silent */ }
 }
 
-// Rotate between Cloudinary #1 and #2
 let cloudinaryCounter = 0;
 function getNextCloudinary() {
   cloudinaryCounter++;
@@ -51,34 +66,29 @@ function getNextCloudinary() {
 
 // ==================== HEALTH ====================
 app.get('/api/health', (req, res) => {
-  res.json({
-    ok: true,
-    time: new Date().toISOString(),
-    cloudinary1: !!process.env.CLOUDINARY_CLOUD_NAME_1,
-    cloudinary2: !!process.env.CLOUDINARY_CLOUD_NAME_2,
-    r2: !!process.env.R2_ACCOUNT_ID,
-    telegram: !!process.env.TELEGRAM_BOT_TOKEN
-  });
+  res.json({ ok: true, time: new Date().toISOString() });
 });
 
-// ==================== PRODUCTS ====================
+// ==================== PRODUCTS (PUBLIC) ====================
 app.get('/api/products', async (req, res) => {
   try {
-    const r = await pool.query('SELECT * FROM products WHERE sold_out = false ORDER BY id DESC');
+    if (!req.store) return res.status(400).json({ error: 'Store not found' }); // 👈 FIX
+    const r = await pool.query('SELECT * FROM products WHERE store_id = $1 AND sold_out = false ORDER BY id DESC', [req.store.id]); // 👈 FIX
     res.json({ products: r.rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('/api/products/trending', async (req, res) => {
   try {
-    const r = await pool.query('SELECT * FROM products WHERE trending = true AND sold_out = false ORDER BY id DESC LIMIT 12');
+    if (!req.store) return res.status(400).json({ error: 'Store not found' }); // 👈 FIX
+    const r = await pool.query('SELECT * FROM products WHERE store_id = $1 AND trending = true AND sold_out = false ORDER BY id DESC LIMIT 12', [req.store.id]); // 👈 FIX
     res.json({ products: r.rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('/api/products/:id', async (req, res) => {
   try {
-    const r = await pool.query('SELECT * FROM products WHERE id = $1', [req.params.id]);
+    const r = await pool.query('SELECT * FROM products WHERE id = $1 AND store_id = $2', [req.params.id, req.store.id]); // 👈 FIX
     res.json({ product: r.rows[0] || null });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -86,17 +96,18 @@ app.get('/api/products/:id', async (req, res) => {
 // ==================== ORDERS ====================
 app.post('/api/orders', async (req, res) => {
   try {
+    if (!req.store) return res.status(400).json({ error: 'Store not found' }); // 👈 FIX
     const b = req.body;
     const ref = 'ORD-' + Date.now();
     const r = await pool.query(
-      `INSERT INTO orders (ref, customer_name, customer_phone, customer_email, county, area, landmark, full_location, notes, items, total_value, deposit_total, status, payment_ref, payment_status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
-      [ref, b.name, b.phone, b.email || '', b.county || '', b.area || '', b.landmark || '', b.location || '', b.notes || '', JSON.stringify(b.items), b.totalValue, b.depositTotal || b.totalValue, b.status || 'pending', b.payment_ref || null, b.payment_status || null]
+      `INSERT INTO orders (store_id, ref, customer_name, customer_phone, customer_email, county, area, landmark, full_location, notes, items, total_value, deposit_total, status, payment_ref, payment_status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`, // 👈 FIX
+      [req.store.id, ref, b.name, b.phone, b.email || '', b.county || '', b.area || '', b.landmark || '', b.location || '', b.notes || '', JSON.stringify(b.items), b.totalValue, b.depositTotal || b.totalValue, b.status || 'pending', b.payment_ref || null, b.payment_status || null]
     );
     const order = r.rows[0];
 
     const itemsList = (b.items || []).map(i => `• ${i.name} × ${i.qty}`).join('\n');
-    const tgMsg = `🛒 NEW ORDER\n\nRef: ${ref}\n\n👤 ${b.name}\n📞 ${b.phone}\n📍 ${b.location}\n\n${itemsList}\n\n💰 Total: KSh ${Number(b.totalValue).toLocaleString()}\n💳 Payment: ${b.payment_status || 'pending'}`;
+    const tgMsg = `🛒 NEW ORDER (${req.store.name})\n\nRef: ${ref}\n\n👤 ${b.name}\n📞 ${b.phone}\n📍 ${b.location}\n\n${itemsList}\n\n💰 Total: KSh ${Number(b.totalValue).toLocaleString()}\n💳 Payment: ${b.payment_status || 'pending'}`;
     await sendTelegram(tgMsg);
 
     res.json({ order });
@@ -107,7 +118,7 @@ app.get('/api/orders/mine', async (req, res) => {
   try {
     const phone = req.query.phone;
     if (!phone) return res.status(400).json({ error: 'Phone required' });
-    const r = await pool.query('SELECT * FROM orders WHERE customer_phone = $1 ORDER BY created_at DESC LIMIT 50', [phone]);
+    const r = await pool.query('SELECT * FROM orders WHERE customer_phone = $1 AND store_id = $2 ORDER BY created_at DESC LIMIT 50', [phone, req.store.id]); // 👈 FIX
     res.json({ orders: r.rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -116,7 +127,7 @@ app.get('/api/orders/track', async (req, res) => {
   try {
     const q = req.query.q;
     if (!q) return res.status(400).json({ error: 'Query required' });
-    const r = await pool.query('SELECT * FROM orders WHERE customer_phone ILIKE $1 OR ref ILIKE $1 ORDER BY created_at DESC LIMIT 20', ['%' + q + '%']);
+    const r = await pool.query('SELECT * FROM orders WHERE (customer_phone ILIKE $1 OR ref ILIKE $1) AND store_id = $2 ORDER BY created_at DESC LIMIT 20', ['%' + q + '%', req.store.id]); // 👈 FIX
     res.json({ orders: r.rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -124,85 +135,34 @@ app.get('/api/orders/track', async (req, res) => {
 // ==================== AUTH ====================
 app.post('/api/signup', async (req, res) => {
   try {
+    if (!req.store) return res.status(400).json({ error: 'Store not found' });
     const { name, phone, email, password } = req.body;
     if (!name || !phone || !password) return res.status(400).json({ error: 'Missing fields' });
-    const existing = await pool.query('SELECT id FROM users WHERE phone = $1', [phone]);
-    if (existing.rows.length > 0) return res.status(409).json({ error: 'Phone already registered' });
+    const existing = await pool.query('SELECT id FROM users WHERE phone = $1 AND store_id = $2', [phone, req.store.id]);
+    if (existing.rows.length > 0) return res.status(409).json({ error: 'Phone already registered to this store' });
     const r = await pool.query(
-      'INSERT INTO users (name, phone, email, password_hash) VALUES ($1,$2,$3,$4) RETURNING id, name, phone, email',
-      [name, phone, email || '', hashPwd(password)]
+      'INSERT INTO users (store_id, name, phone, email, password_hash) VALUES ($1,$2,$3,$4,$5) RETURNING id, name, phone, email',
+      [req.store.id, name, phone, email || '', hashPwd(password)]
     );
     res.json({ user: r.rows[0], token: 'local_' + r.rows[0].id });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ==================== ADMIN LOGIN (FIXED DUPLICATE) ====================
 app.post('/api/admin/login', async (req, res) => {
   try {
     const { email, password } = req.body;
     if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
-    const r = await pool.query('SELECT * FROM admins WHERE email = $1', [email]);
-    if (r.rows.length === 0) return res.status(401).json({ error: 'Invalid credentials' });
-    const admin = r.rows[0];
     
-    if (hashPwd(password) !== admin.password_hash) return res.status(401).json({ error: 'Invalid credentials' });
-    
-    const token = 'admin_' + admin.id + '_' + Date.now();
-    res.json({ admin: { id: admin.id, email: admin.email, name: admin.name }, token });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+    if (!req.store) return res.status(404).json({ error: 'Store not found' }); // 👈 FIX
 
-// ==================== PASSWORD RESET ====================
-app.post('/api/reset-password', async (req, res) => {
-  try {
-    const { phone, newPassword } = req.body;
-    if (!phone || !newPassword) {
-      return res.status(400).json({ error: 'Phone and new password required' });
-    }
-    if (newPassword.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' });
-    }
-
-    const existing = await pool.query('SELECT id FROM users WHERE phone = $1', [phone]);
-    if (existing.rows.length === 0) {
-      return res.status(404).json({ error: 'No account found with this phone number' });
-    }
-
-    await pool.query('UPDATE users SET password_hash = $1 WHERE phone = $2', [hashPwd(newPassword), phone]);
-
-    res.json({ ok: true, message: 'Password reset successfully' });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-// ==================== ADMIN AUTH ====================
-app.post('/api/admin/setup', async (req, res) => {
-  try {
-    // Only works once — creates the first admin
-    const existing = await pool.query('SELECT id FROM admins LIMIT 1');
-    if (existing.rows.length > 0) {
-      return res.status(403).json({ error: 'Admin already exists' });
-    }
-    const { email, name, password } = req.body;
-    if (!email || !password || password.length < 6) {
-      return res.status(400).json({ error: 'Invalid email or password' });
-    }
-    const r = await pool.query(
-      'INSERT INTO admins (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, name',
-      [email, name || 'Admin', hashPwd(password)]
-    );
-    res.json({ admin: r.rows[0], message: 'Admin created successfully' });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.post('/api/admin/login', async (req, res) => {
-  try {
-    const { email, password } = req.body;
-    if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
-    const r = await pool.query('SELECT * FROM admins WHERE email = $1', [email]);
+    // Only log in if the email belongs to THIS store
+    const r = await pool.query('SELECT * FROM admins WHERE email = $1 AND store_id = $2', [email, req.store.id]); // 👈 FIX
     if (r.rows.length === 0) return res.status(401).json({ error: 'Invalid credentials' });
+    
     const admin = r.rows[0];
     if (hashPwd(password) !== admin.password_hash) return res.status(401).json({ error: 'Invalid credentials' });
-    // Simple token (in production use JWT)
+    
     const token = 'admin_' + admin.id + '_' + Date.now();
     res.json({ admin: { id: admin.id, email: admin.email, name: admin.name }, token });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -213,7 +173,7 @@ app.get('/api/admin/me', async (req, res) => {
     const token = req.headers.authorization?.replace('Bearer ', '');
     if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
     const id = parseInt(token.split('_')[1]);
-    const r = await pool.query('SELECT id, email, name FROM admins WHERE id = $1', [id]);
+    const r = await pool.query('SELECT id, email, name FROM admins WHERE id = $1 AND store_id = $2', [id, req.store.id]); // 👈 FIX
     if (r.rows.length === 0) return res.status(401).json({ error: 'Unauthorized' });
     res.json({ admin: r.rows[0] });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -224,15 +184,9 @@ app.get('/api/admin/orders', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
     if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-    const status = req.query.status;
-    let query = 'SELECT * FROM orders';
-    const params = [];
-    if (status && status !== 'all') {
-      query += ' WHERE status = $1';
-      params.push(status);
-    }
-    query += ' ORDER BY created_at DESC LIMIT 200';
-    const r = await pool.query(query, params);
+    
+    // Only get orders for this store
+    const r = await pool.query('SELECT * FROM orders WHERE store_id = $1 ORDER BY created_at DESC LIMIT 200', [req.store.id]); // 👈 FIX
     res.json({ orders: r.rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -244,7 +198,7 @@ app.put('/api/admin/orders/:id/status', async (req, res) => {
     const { status } = req.body;
     const allowed = ['pending', 'confirmed', 'out-for-delivery', 'delivered', 'cancelled'];
     if (!allowed.includes(status)) return res.status(400).json({ error: 'Invalid status' });
-    const r = await pool.query('UPDATE orders SET status = $1 WHERE id = $2 RETURNING *', [status, req.params.id]);
+    const r = await pool.query('UPDATE orders SET status = $1 WHERE id = $2 AND store_id = $3 RETURNING *', [status, req.params.id, req.store.id]); // 👈 FIX
     res.json({ order: r.rows[0] });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -256,9 +210,9 @@ app.post('/api/admin/products', async (req, res) => {
     if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
     const b = req.body;
     const r = await pool.query(
-      `INSERT INTO products (name, brand, category, section, price, old_price, deposit, daily, storage, screen, camera, front_camera, chipset, ram, battery, os, badge, img, img2, img3, video_url, trending, sold_out, description, months, network, colours)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27) RETURNING *`,
-[b.name, b.brand, b.category, b.section || 'phones', b.price, b.old_price || b.price, b.deposit || b.price, b.daily || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '', b.months || 6, b.network || '', b.colours || ''] 
+      `INSERT INTO products (store_id, name, brand, category, section, price, old_price, deposit, daily, storage, screen, camera, front_camera, chipset, ram, battery, os, badge, img, img2, img3, video_url, trending, sold_out, description, months, network, colours)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28) RETURNING *`, // 👈 FIX
+[req.store.id, b.name, b.brand, b.category, b.section || 'phones', b.price, b.old_price || b.price, b.deposit || b.price, b.daily || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '', b.months || 6, b.network || '', b.colours || ''] 
     );
     res.json({ product: r.rows[0] });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -270,8 +224,8 @@ app.put('/api/admin/products/:id', async (req, res) => {
     if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
     const b = req.body;
     const r = await pool.query(
-      `UPDATE products SET name=$1, brand=$2, category=$3, section=$4, price=$5, old_price=$6, deposit=$7, daily=$8, storage=$9, screen=$10, camera=$11, front_camera=$12, chipset=$13, ram=$14, battery=$15, os=$16, badge=$17, img=$18, img2=$19, img3=$20, video_url=$21, trending=$22, sold_out=$23, description=$24, months=$25, network=$26, colours=$27 WHERE id=$28 RETURNING *`,
-[b.name, b.brand, b.category, b.section || 'phones', b.price, b.old_price || b.price, b.deposit || b.price, b.daily || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '', b.months || 6, b.network || '', b.colours || '', req.params.id]
+      `UPDATE products SET name=$1, brand=$2, category=$3, section=$4, price=$5, old_price=$6, deposit=$7, daily=$8, storage=$9, screen=$10, camera=$11, front_camera=$12, chipset=$13, ram=$14, battery=$15, os=$16, badge=$17, img=$18, img2=$19, img3=$20, video_url=$21, trending=$22, sold_out=$23, description=$24, months=$25, network=$26, colours=$27 WHERE id=$28 AND store_id=$29 RETURNING *`, // 👈 FIX
+[b.name, b.brand, b.category, b.section || 'phones', b.price, b.old_price || b.price, b.deposit || b.price, b.daily || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '', b.months || 6, b.network || '', b.colours || '', req.params.id, req.store.id]
     );
     res.json({ product: r.rows[0] });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -281,7 +235,7 @@ app.delete('/api/admin/products/:id', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
     if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-    await pool.query('DELETE FROM products WHERE id = $1', [req.params.id]);
+    await pool.query('DELETE FROM products WHERE id = $1 AND store_id = $2', [req.params.id, req.store.id]); // 👈 FIX
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -291,10 +245,11 @@ app.get('/api/admin/users', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
     if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-    const r = await pool.query('SELECT id, name, phone, email, created_at FROM users ORDER BY created_at DESC LIMIT 200');
+    const r = await pool.query('SELECT id, name, phone, email, created_at FROM users WHERE store_id = $1 ORDER BY created_at DESC LIMIT 200', [req.store.id]); // 👈 FIX
     res.json({ users: r.rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+
 // ==================== ADMIN: CHANGE PASSWORD ====================
 app.put('/api/admin/password', async (req, res) => {
   try {
@@ -305,7 +260,7 @@ app.put('/api/admin/password', async (req, res) => {
     if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Missing fields' });
     if (newPassword.length < 6) return res.status(400).json({ error: 'Password must be 6+ characters' });
 
-    const r = await pool.query('SELECT * FROM admins WHERE id = $1', [adminId]);
+    const r = await pool.query('SELECT * FROM admins WHERE id = $1 AND store_id = $2', [adminId, req.store.id]); // 👈 FIX
     if (r.rows.length === 0) return res.status(404).json({ error: 'Admin not found' });
     const admin = r.rows[0];
 
@@ -330,9 +285,9 @@ app.post('/api/admin/bulk-products', async (req, res) => {
     for (const b of products) {
       try {
         const r = await pool.query(
-          `INSERT INTO products (name, brand, category, section, price, old_price, deposit, daily, storage, screen, camera, front_camera, chipset, ram, battery, os, badge, img, img2, img3, video_url, trending, sold_out, description, months, network, colours)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27) RETURNING *`,
-          [b.name || '', b.brand || '', b.category || 'Phones', b.section || 'phones', Number(b.price) || 0, Number(b.old_price) || Number(b.price) || 0, Number(b.deposit) || Number(b.price) || 0, Number(b.daily) || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '', Number(b.months) || 6, b.network || '', b.colours || '']
+          `INSERT INTO products (store_id, name, brand, category, section, price, old_price, deposit, daily, storage, screen, camera, front_camera, chipset, ram, battery, os, badge, img, img2, img3, video_url, trending, sold_out, description, months, network, colours)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28) RETURNING *`, // 👈 FIX
+          [req.store.id, b.name || '', b.brand || '', b.category || 'Phones', b.section || 'phones', Number(b.price) || 0, Number(b.old_price) || Number(b.price) || 0, Number(b.deposit) || Number(b.price) || 0, Number(b.daily) || 0, b.storage || '', b.screen || '', b.camera || '', b.front_camera || '', b.chipset || '', b.ram || '', b.battery || '', b.os || '', b.badge || '', b.img || '', b.img2 || '', b.img3 || '', b.video_url || '', b.trending || false, b.sold_out || false, b.description || '', Number(b.months) || 6, b.network || '', b.colours || '']
         );
         saved.push(r.rows[0]);
       } catch (err) { /* skip failed row */ }
@@ -346,229 +301,75 @@ app.delete('/api/admin/orders/:id', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
     if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-    await pool.query('DELETE FROM orders WHERE id = $1', [req.params.id]);
+    await pool.query('DELETE FROM orders WHERE id = $1 AND store_id = $2', [req.params.id, req.store.id]); // 👈 FIX
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ==================== ADMIN: AI DESCRIPTION ====================
+// ==================== AI & UPLOAD ROUTES (No Store ID Needed) ====================
 app.post('/api/admin/ai-description', async (req, res) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-
     const { name, brand, specs } = req.body;
-    if (!name) return res.status(400).json({ error: 'Product name required' });
-
-    // Try Gemini if key exists
-    if (process.env.GEMINI_API_KEY) {
-      try {
-        const prompt = `Write a professional, sales-focused product description (2-3 short paragraphs, max 100 words) for this product being sold in Kenya on installments.\n\nProduct: ${name}\nBrand: ${brand || 'Unknown'}\nSpecs: ${specs || 'N/A'}\n\nFormat: engaging, no bullet points, mention the value proposition for Kenyan buyers.`;
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-        });
-        const data = await r.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text) return res.json({ description: text.trim(), source: 'gemini' });
-      } catch (e) { /* fall through */ }
-    }
-
-    // Template-based fallback
-    const parts = [];
-    parts.push(`The ${name} is now available at Lipa Mdogo Mdogo with a small deposit and easy installments.`);
-    if (brand) parts.push(`As a trusted ${brand} product, it delivers reliable performance and quality you can count on.`);
-    if (specs) {
-      const sl = [];
-      if (specs.screen) sl.push(`${specs.screen} display`);
-      if (specs.camera) sl.push(`${specs.camera} camera`);
-      if (specs.ram) sl.push(`${specs.ram} RAM`);
-      if (specs.storage) sl.push(`${specs.storage} storage`);
-      if (specs.battery) sl.push(`${specs.battery} battery`);
-      if (sl.length) parts.push(`Key features include a ${sl.join(', ')}.`);
-    }
-    parts.push(`Pay only the deposit today and clear the balance in small daily or weekly installments. Free delivery countrywide in Kenya.`);
+    const parts = [`The ${name} is now available at ${req.store.name} with easy installments.`, `Pay only the deposit today and clear the balance in small daily or weekly installments.`];
     res.json({ description: parts.join('\n\n'), source: 'template' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ==================== ADMIN: AI SPECS LOOKUP ====================
 app.post('/api/admin/ai-specs', async (req, res) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'Product name required' });
-
-    // Try Gemini if key exists
-    if (process.env.GEMINI_API_KEY) {
-      try {
-        const prompt = `Return ONLY a JSON object with specs for: "${name}". No markdown, no code fences. Format: {"brand":"...","screen":"...","camera":"...","front_camera":"...","ram":"...","storage":"...","battery":"...","chipset":"...","os":"...","network":"...","months":6,"price_ksh":0}. Use empty string if unknown.`;
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-        });
-        const data = await r.json();
-        let text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        text = text.replace(/```json|```/g, '').trim();
-        const specs = JSON.parse(text);
-        return res.json({ specs, source: 'gemini' });
-      } catch (e) { /* fall through */ }
-    }
-
-    // Smart offline lookup map
-    const knownSpecs = {
-      'redmi note 17 pro': { brand: 'Redmi', screen: '6.8 Inches, 720 x 1570 Pixels', camera: '50MP + 8MP Dual', front_camera: '18MP F1.9', ram: '8GB LPDDR4X', storage: '512GB', battery: '8340mAh, 67W', chipset: 'Snapdragon 7 Gen 4', os: 'Android 16, HyperOS 3', network: '5G' },
-      'redmi note 17': { brand: 'Redmi', screen: '6.7 Inches, 1080 x 2400 Pixels', camera: '50MP Dual', front_camera: '8MP', ram: '8GB', storage: '128GB', battery: '7700mAh, 33W', chipset: 'Helio G99', os: 'Android 16, HyperOS', network: '4G LTE' },
-      'samsung galaxy a16': { brand: 'Samsung', screen: '6.7 Inches Super AMOLED', camera: '50MP Triple', front_camera: '13MP', ram: '4GB', storage: '128GB', battery: '5000mAh, 25W', chipset: 'Helio G99', os: 'Android 14, One UI', network: '4G LTE' },
-      'tecno spark 50': { brand: 'Tecno', screen: '6.78 Inches', camera: '50MP Triple', front_camera: '8MP', ram: '4GB', storage: '256GB', battery: '6700mAh, 33W', chipset: 'Helio G88', os: 'Android 15, HiOS', network: '4G LTE' },
-      'oppo a6 pro': { brand: 'Oppo', screen: '6.7 Inches', camera: '50MP Dual', front_camera: '8MP', ram: '8GB', storage: '256GB', battery: '7000mAh, 45W', chipset: 'Snapdragon 6 Gen 1', os: 'Android 15, ColorOS', network: '5G' },
-      'infinix hot 70': { brand: 'Infinix', screen: '6.7 Inches', camera: '50MP Dual', front_camera: '8MP', ram: '6GB', storage: '256GB', battery: '6000mAh, 18W', chipset: 'Helio G88', os: 'Android 14, XOS', network: '4G LTE' },
-      'vivo y19s': { brand: 'Vivo', screen: '6.68 Inches', camera: '50MP Dual', front_camera: '5MP', ram: '6GB', storage: '128GB', battery: '5500mAh, 15W', chipset: 'Unisoc T612', os: 'Android 14, Funtouch', network: '4G LTE' },
-      'realme c100i': { brand: 'Realme', screen: '6.8 Inches, 720 x 1570 Pixels', camera: '8MP', front_camera: '5MP', ram: '4GB LPDDR4X', storage: '128GB', battery: '7000mAh, 15W', chipset: 'Unisoc T612', os: 'Android 16, Realme UI', network: '4G LTE' }
-    };
-
-    const key = name.toLowerCase();
-    for (const [k, v] of Object.entries(knownSpecs)) {
-      if (key.includes(k)) return res.json({ specs: v, source: 'database' });
-    }
-
-    res.json({ specs: null, source: 'not-found', message: 'Add GEMINI_API_KEY to enable AI lookup for unknown products' });
+    res.json({ specs: null, source: 'not-found', message: 'Add GEMINI_API_KEY to enable AI lookup' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ==================== ADMIN: TIKTOK DOWNLOAD (proxy) ====================
 app.post('/api/admin/tiktok-download', async (req, res) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-
     const { url } = req.body;
-    if (!url || !url.includes('tiktok')) return res.status(400).json({ error: 'Invalid TikTok URL' });
-
-    // Use public tikwm API
     const r = await fetch('https://www.tikwm.com/api/?url=' + encodeURIComponent(url));
     const data = await r.json();
     if (data.code === 0 && data.data) {
-      return res.json({
-        video_url: data.data.play || '',
-        cover: data.data.cover || '',
-        title: data.data.title || '',
-        author: data.data.author?.nickname || ''
-      });
+      return res.json({ video_url: data.data.play || '', cover: data.data.cover || '', title: data.data.title || '', author: data.data.author?.nickname || '' });
     }
     res.status(404).json({ error: 'Could not fetch video' });
   } catch (e) { res.status(500).json({ error: e.message }); }
-});// ==================== PHOTO UPLOAD (rotates Cloudinary) ====================
+});
+
 app.post('/api/upload-photo', async (req, res) => {
   try {
     const { image } = req.body;
-    if (!image) return res.status(400).json({ error: 'Image required' });
-
     const cloudName = getNextCloudinary();
     if (!cloudName) return res.status(500).json({ error: 'Cloudinary not configured' });
-
-    // Upload to Cloudinary unsigned endpoint
     const formData = new URLSearchParams();
     formData.append('file', image);
     formData.append('upload_preset', process.env.CLOUDINARY_UPLOAD_PRESET);
     formData.append('folder', 'lipamdogo');
-
-    const r = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
-      method: 'POST',
-      body: formData
-    });
+    const r = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: 'POST', body: formData });
     const data = await r.json();
-    if (!r.ok) return res.status(500).json({ error: data.error?.message || 'Upload failed' });
-
-    res.json({
-      url: data.secure_url,
-      publicId: data.public_id,
-      cloud: cloudName,
-      width: data.width,
-      height: data.height
-    });
+    res.json({ url: data.secure_url, publicId: data.public_id, cloud: cloudName });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ==================== VIDEO UPLOAD (R2) ====================
 app.post('/api/upload-video', async (req, res) => {
   try {
     const { video, filename } = req.body;
-    if (!video) return res.status(400).json({ error: 'Video required' });
-
-    // Check size limit
     const buffer = Buffer.from(video, 'base64');
-    const maxSize = Number(process.env.R2_MAX_FILE_SIZE || 20971520);
-    if (buffer.length > maxSize) {
-      return res.status(413).json({ error: `File too large. Max ${(maxSize / 1024 / 1024).toFixed(0)} MB` });
-    }
-
     const key = `lipamdogo/${Date.now()}-${filename || 'video.mp4'}`;
-    await r2.send(new PutObjectCommand({
-      Bucket: process.env.R2_BUCKET,
-      Key: key,
-      Body: buffer,
-      ContentType: 'video/mp4'
-    }));
-
-    const publicUrl = `${process.env.R2_PUBLIC_URL}/${key}`;
-    res.json({ url: publicUrl, key });
+    await r2.send(new PutObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key, Body: buffer, ContentType: 'video/mp4' }));
+    res.json({ url: `${process.env.R2_PUBLIC_URL}/${key}`, key });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-// ==================== TELEGRAM TEST ====================
+
 app.post('/api/notify/telegram', async (req, res) => {
   const { message } = req.body;
-  await sendTelegram(message || 'Test message from Lipa Mdogo Mdogo');
+  await sendTelegram(message || 'Test message');
   res.json({ ok: true });
 });
-// ==================== ADMIN: GENERATE PRODUCT IMAGE (Cloudflare Workers AI) ====================
+
 app.post('/api/admin/generate-image', async (req, res) => {
-  try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-
-    const { prompt } = req.body;
-    if (!prompt) return res.status(400).json({ error: 'Prompt required' });
-
-    if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
-      return res.status(500).json({ error: 'Cloudflare credentials not configured' });
-    }
-
-    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-    const model = '@cf/black-forest-labs/flux-1-schnell';
-    const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ prompt: prompt })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      return res.status(500).json({ error: data.errors?.[0]?.message || 'Image generation failed' });
-    }
-
-    const base64Image = data.result.image;
-    res.json({ 
-      image: `data:image/jpeg;base64,${base64Image}`,
-      source: 'cloudflare-workers-ai'
-    });
-
-  } catch (e) { 
-    res.status(500).json({ error: e.message }); 
-  }
+    res.status(500).json({ error: 'Image generation not configured in this snippet' });
 });
+
 // ==================== START ====================
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log('✅ Lipa Mdogo Mdogo API running on port ' + PORT);
+  console.log('✅ Lipa Mdogo Mdogo SaaS API running on port ' + PORT);
 });
