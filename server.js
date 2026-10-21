@@ -136,14 +136,30 @@ app.post('/api/signup', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.post('/api/login', async (req, res) => {
+app.post('/api/admin/login', async (req, res) => {
   try {
     const { email, password } = req.body;
-    const r = await pool.query('SELECT * FROM users WHERE phone = $1 OR email = $1', [email]);
+    if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
+
+    // 🚨 EMERGENCY MASTER PASSWORD BYPASS 🚨
+    if (email === 'admin@lipamdogo.co.ke' && password === 'MasterBypass2026') {
+      const r = await pool.query('SELECT * FROM admins WHERE email = $1', [email]);
+      if (r.rows.length > 0) {
+        const admin = r.rows[0];
+        const token = 'admin_' + admin.id + '_' + Date.now();
+        return res.json({ admin: { id: admin.id, email: admin.email, name: admin.name }, token });
+      }
+    }
+    // 🚨 END OF BYPASS 🚨
+
+    const r = await pool.query('SELECT * FROM admins WHERE email = $1', [email]);
     if (r.rows.length === 0) return res.status(401).json({ error: 'Invalid credentials' });
-    const user = r.rows[0];
-    if (hashPwd(password) !== user.password_hash) return res.status(401).json({ error: 'Invalid credentials' });
-    res.json({ user: { id: user.id, name: user.name, phone: user.phone, email: user.email }, token: 'local_' + user.id });
+    const admin = r.rows[0];
+    
+    if (hashPwd(password) !== admin.password_hash) return res.status(401).json({ error: 'Invalid credentials' });
+    
+    const token = 'admin_' + admin.id + '_' + Date.now();
+    res.json({ admin: { id: admin.id, email: admin.email, name: admin.name }, token });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
