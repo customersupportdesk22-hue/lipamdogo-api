@@ -140,18 +140,6 @@ app.post('/api/admin/login', async (req, res) => {
   try {
     const { email, password } = req.body;
     if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
-
-    // 🚨 EMERGENCY MASTER PASSWORD BYPASS 🚨
-    if (email === 'admin@lipamdogo.co.ke' && password === 'MasterBypass2026') {
-      const r = await pool.query('SELECT * FROM admins WHERE email = $1', [email]);
-      if (r.rows.length > 0) {
-        const admin = r.rows[0];
-        const token = 'admin_' + admin.id + '_' + Date.now();
-        return res.json({ admin: { id: admin.id, email: admin.email, name: admin.name }, token });
-      }
-    }
-    // 🚨 END OF BYPASS 🚨
-
     const r = await pool.query('SELECT * FROM admins WHERE email = $1', [email]);
     if (r.rows.length === 0) return res.status(401).json({ error: 'Invalid credentials' });
     const admin = r.rows[0];
