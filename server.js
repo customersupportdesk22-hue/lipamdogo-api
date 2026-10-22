@@ -40,6 +40,7 @@ async function sendTelegram(message) {
   } catch (e) { /* silent */ }
 }
 
+// Rotate between Cloudinary #1 and #2
 let cloudinaryCounter = 0;
 function getNextCloudinary() {
   cloudinaryCounter++;
@@ -53,7 +54,7 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
 });
 
-// ==================== PRODUCTS (PUBLIC) ====================
+// ==================== PRODUCTS ====================
 app.get('/api/products', async (req, res) => {
   try {
     const r = await pool.query('SELECT * FROM products WHERE sold_out = false ORDER BY id DESC');
@@ -212,7 +213,14 @@ app.put('/api/admin/orders/:id/status', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ==================== ADMIN PRODUCTS ====================
+app.delete('/api/admin/orders/:id', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    await pool.query('DELETE FROM orders WHERE id = $1', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});// ==================== ADMIN PRODUCTS ====================
 app.post('/api/admin/products', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
@@ -249,37 +257,6 @@ app.delete('/api/admin/products/:id', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.get('/api/admin/users', async (req, res) => {
-  try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-    const r = await pool.query('SELECT id, name, phone, email, created_at FROM users ORDER BY created_at DESC LIMIT 200');
-    res.json({ users: r.rows });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.put('/api/admin/password', async (req, res) => {
-  try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-    const adminId = parseInt(token.split('_')[1]);
-    const { currentPassword, newPassword } = req.body;
-    if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Missing fields' });
-    if (newPassword.length < 6) return res.status(400).json({ error: 'Password must be 6+ characters' });
-
-    const r = await pool.query('SELECT * FROM admins WHERE id = $1', [adminId]);
-    if (r.rows.length === 0) return res.status(404).json({ error: 'Admin not found' });
-    const admin = r.rows[0];
-
-    if (hashPwd(currentPassword) !== admin.password_hash) {
-      return res.status(401).json({ error: 'Current password incorrect' });
-    }
-
-    await pool.query('UPDATE admins SET password_hash = $1 WHERE id = $2', [hashPwd(newPassword), adminId]);
-    res.json({ ok: true, message: 'Password updated' });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
 app.post('/api/admin/bulk-products', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
@@ -302,74 +279,243 @@ app.post('/api/admin/bulk-products', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.delete('/api/admin/orders/:id', async (req, res) => {
+app.get('/api/admin/users', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
     if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-    await pool.query('DELETE FROM orders WHERE id = $1', [req.params.id]);
-    res.json({ ok: true });
+    const r = await pool.query('SELECT id, name, phone, email, created_at FROM users ORDER BY created_at DESC LIMIT 200');
+    res.json({ users: r.rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ==================== ADMIN: CHANGE PASSWORD ====================
+app.put('/api/admin/password', async (req, res) => {
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    const adminId = parseInt(token.split('_')[1]);
+    const { currentPassword, newPassword } = req.body;
+    if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Missing fields' });
+    if (newPassword.length < 6) return res.status(400).json({ error: 'Password must be 6+ characters' });
+
+    const r = await pool.query('SELECT * FROM admins WHERE id = $1', [adminId]);
+    if (r.rows.length === 0) return res.status(404).json({ error: 'Admin not found' });
+    const admin = r.rows[0];
+
+    if (hashPwd(currentPassword) !== admin.password_hash) {
+      return res.status(401).json({ error: 'Current password incorrect' });
+    }
+
+    await pool.query('UPDATE admins SET password_hash = $1 WHERE id = $2', [hashPwd(newPassword), adminId]);
+    res.json({ ok: true, message: 'Password updated' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ==================== AI DESCRIPTION ====================
 app.post('/api/admin/ai-description', async (req, res) => {
   try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+
     const { name, brand, specs } = req.body;
-    const parts = [`The ${name} is now available at Lipa Mdogo Mdogo with easy installments.`, `Pay only the deposit today and clear the balance in small daily or weekly installments.`];
+    if (!name) return res.status(400).json({ error: 'Product name required' });
+
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const prompt = `Write a professional, sales-focused product description (2-3 short paragraphs, max 100 words) for this product being sold in Kenya on installments.\n\nProduct: ${name}\nBrand: ${brand || 'Unknown'}\nSpecs: ${specs || 'N/A'}\n\nFormat: engaging, no bullet points, mention the value proposition for Kenyan buyers.`;
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+        });
+        const data = await r.json();
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text) return res.json({ description: text.trim(), source: 'gemini' });
+      } catch (e) { /* fall through */ }
+    }
+
+    const parts = [];
+    parts.push(`The ${name} is now available at Lipa Mdogo Mdogo with a small deposit and easy installments.`);
+    if (brand) parts.push(`As a trusted ${brand} product, it delivers reliable performance and quality you can count on.`);
+    if (specs) {
+      const sl = [];
+      if (specs.screen) sl.push(`${specs.screen} display`);
+      if (specs.camera) sl.push(`${specs.camera} camera`);
+      if (specs.ram) sl.push(`${specs.ram} RAM`);
+      if (specs.storage) sl.push(`${specs.storage} storage`);
+      if (specs.battery) sl.push(`${specs.battery} battery`);
+      if (sl.length) parts.push(`Key features include a ${sl.join(', ')}.`);
+    }
+    parts.push(`Pay only the deposit today and clear the balance in small daily or weekly installments. Free delivery countrywide in Kenya.`);
     res.json({ description: parts.join('\n\n'), source: 'template' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ==================== AI SPECS LOOKUP ====================
 app.post('/api/admin/ai-specs', async (req, res) => {
   try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+
+    const { name } = req.body;
+    if (!name) return res.status(400).json({ error: 'Product name required' });
+
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const prompt = `Return ONLY a JSON object with specs for: "${name}". No markdown, no code fences. Format: {"brand":"...","screen":"...","camera":"...","front_camera":"...","ram":"...","storage":"...","battery":"...","chipset":"...","os":"...","network":"...","months":6,"price_ksh":0}. Use empty string if unknown.`;
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+        });
+        const data = await r.json();
+        let text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        text = text.replace(/```json|```/g, '').trim();
+        const specs = JSON.parse(text);
+        return res.json({ specs, source: 'gemini' });
+      } catch (e) { /* fall through */ }
+    }
+
+    const knownSpecs = {
+      'redmi note 17 pro': { brand: 'Redmi', screen: '6.8 Inches, 720 x 1570 Pixels', camera: '50MP + 8MP Dual', front_camera: '18MP F1.9', ram: '8GB LPDDR4X', storage: '512GB', battery: '8340mAh, 67W', chipset: 'Snapdragon 7 Gen 4', os: 'Android 16, HyperOS 3', network: '5G' },
+      'redmi note 17': { brand: 'Redmi', screen: '6.7 Inches, 1080 x 2400 Pixels', camera: '50MP Dual', front_camera: '8MP', ram: '8GB', storage: '128GB', battery: '7700mAh, 33W', chipset: 'Helio G99', os: 'Android 16, HyperOS', network: '4G LTE' },
+      'samsung galaxy a16': { brand: 'Samsung', screen: '6.7 Inches Super AMOLED', camera: '50MP Triple', front_camera: '13MP', ram: '4GB', storage: '128GB', battery: '5000mAh, 25W', chipset: 'Helio G99', os: 'Android 14, One UI', network: '4G LTE' },
+      'tecno spark 50': { brand: 'Tecno', screen: '6.78 Inches', camera: '50MP Triple', front_camera: '8MP', ram: '4GB', storage: '256GB', battery: '6700mAh, 33W', chipset: 'Helio G88', os: 'Android 15, HiOS', network: '4G LTE' },
+      'oppo a6 pro': { brand: 'Oppo', screen: '6.7 Inches', camera: '50MP Dual', front_camera: '8MP', ram: '8GB', storage: '256GB', battery: '7000mAh, 45W', chipset: 'Snapdragon 6 Gen 1', os: 'Android 15, ColorOS', network: '5G' },
+      'infinix hot 70': { brand: 'Infinix', screen: '6.7 Inches', camera: '50MP Dual', front_camera: '8MP', ram: '6GB', storage: '256GB', battery: '6000mAh, 18W', chipset: 'Helio G88', os: 'Android 14, XOS', network: '4G LTE' },
+      'vivo y19s': { brand: 'Vivo', screen: '6.68 Inches', camera: '50MP Dual', front_camera: '5MP', ram: '6GB', storage: '128GB', battery: '5500mAh, 15W', chipset: 'Unisoc T612', os: 'Android 14, Funtouch', network: '4G LTE' },
+      'realme c100i': { brand: 'Realme', screen: '6.8 Inches, 720 x 1570 Pixels', camera: '8MP', front_camera: '5MP', ram: '4GB LPDDR4X', storage: '128GB', battery: '7000mAh, 15W', chipset: 'Unisoc T612', os: 'Android 16, Realme UI', network: '4G LTE' }
+    };
+
+    const key = name.toLowerCase();
+    for (const [k, v] of Object.entries(knownSpecs)) {
+      if (key.includes(k)) return res.json({ specs: v, source: 'database' });
+    }
+
     res.json({ specs: null, source: 'not-found' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ==================== TIKTOK DOWNLOAD ====================
 app.post('/api/admin/tiktok-download', async (req, res) => {
   try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+
     const { url } = req.body;
+    if (!url || !url.includes('tiktok')) return res.status(400).json({ error: 'Invalid TikTok URL' });
+
     const r = await fetch('https://www.tikwm.com/api/?url=' + encodeURIComponent(url));
     const data = await r.json();
     if (data.code === 0 && data.data) {
-      return res.json({ video_url: data.data.play || '', cover: data.data.cover || '', title: data.data.title || '', author: data.data.author?.nickname || '' });
+      return res.json({
+        video_url: data.data.play || '',
+        cover: data.data.cover || '',
+        title: data.data.title || '',
+        author: data.data.author?.nickname || ''
+      });
     }
     res.status(404).json({ error: 'Could not fetch video' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ==================== PHOTO UPLOAD ====================
 app.post('/api/upload-photo', async (req, res) => {
   try {
     const { image } = req.body;
+    if (!image) return res.status(400).json({ error: 'Image required' });
+
     const cloudName = getNextCloudinary();
     if (!cloudName) return res.status(500).json({ error: 'Cloudinary not configured' });
+
     const formData = new URLSearchParams();
     formData.append('file', image);
     formData.append('upload_preset', process.env.CLOUDINARY_UPLOAD_PRESET);
     formData.append('folder', 'lipamdogo');
-    const r = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: 'POST', body: formData });
+
+    const r = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+      method: 'POST',
+      body: formData
+    });
     const data = await r.json();
-    res.json({ url: data.secure_url, publicId: data.public_id, cloud: cloudName });
+    if (!r.ok) return res.status(500).json({ error: data.error?.message || 'Upload failed' });
+
+    res.json({
+      url: data.secure_url,
+      publicId: data.public_id,
+      cloud: cloudName,
+      width: data.width,
+      height: data.height
+    });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ==================== VIDEO UPLOAD ====================
 app.post('/api/upload-video', async (req, res) => {
   try {
     const { video, filename } = req.body;
+    if (!video) return res.status(400).json({ error: 'Video required' });
+
     const buffer = Buffer.from(video, 'base64');
+    const maxSize = Number(process.env.R2_MAX_FILE_SIZE || 20971520);
+    if (buffer.length > maxSize) {
+      return res.status(413).json({ error: `File too large. Max ${(maxSize / 1024 / 1024).toFixed(0)} MB` });
+    }
+
     const key = `lipamdogo/${Date.now()}-${filename || 'video.mp4'}`;
-    await r2.send(new PutObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key, Body: buffer, ContentType: 'video/mp4' }));
-    res.json({ url: `${process.env.R2_PUBLIC_URL}/${key}`, key });
+    await r2.send(new PutObjectCommand({
+      Bucket: process.env.R2_BUCKET,
+      Key: key,
+      Body: buffer,
+      ContentType: 'video/mp4'
+    }));
+
+    const publicUrl = `${process.env.R2_PUBLIC_URL}/${key}`;
+    res.json({ url: publicUrl, key });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.post('/api/notify/telegram', async (req, res) => {
-  const { message } = req.body;
-  await sendTelegram(message || 'Test message');
-  res.json({ ok: true });
-});
-
+// ==================== GENERATE PRODUCT IMAGE (Cloudflare Workers AI) ====================
 app.post('/api/admin/generate-image', async (req, res) => {
-    res.status(500).json({ error: 'Image generation not configured' });
+  try {
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+
+    const { prompt } = req.body;
+    if (!prompt) return res.status(400).json({ error: 'Prompt required' });
+
+    if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
+      return res.status(500).json({ error: 'Cloudflare credentials not configured' });
+    }
+
+    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+    const model = '@cf/black-forest-labs/flux-1-schnell';
+    const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ prompt: prompt })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      return res.status(500).json({ error: data.errors?.[0]?.message || 'Image generation failed' });
+    }
+
+    const base64Image = data.result.image;
+    res.json({ 
+      image: `data:image/jpeg;base64,${base64Image}`,
+      source: 'cloudflare-workers-ai'
+    });
+
+  } catch (e) { 
+    res.status(500).json({ error: e.message }); 
+  }
 });
 
 // ==================== START ====================
