@@ -1,4 +1,5 @@
 const express = require('express');
+const path = require('path');
 const cors = require('cors');
 const { Pool } = require('pg');
 const crypto = require('crypto');
@@ -6,7 +7,22 @@ const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
 
 const app = express();
 app.use(cors());
+
 app.use(express.json({ limit: '25mb' }));
+
+// ==================== FRONTEND PAGES ====================
+// These files are stored in the repository root alongside server.js.
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+app.get('/admin', (req, res) => {
+  res.sendFile(path.join(__dirname, 'admin.html'));
+});
+
+app.get('/admin-chat', (req, res) => {
+  res.sendFile(path.join(__dirname, 'admin-chat.html'));
+});
 
 // ==================== DATABASE ====================
 const pool = new Pool({
