@@ -518,6 +518,226 @@ app.post('/api/admin/generate-image', async (req, res) => {
   }
 });
 
+// ==================== LIVE CHAT + NOTIFICATIONS ====================
+pool.query(`
+  CREATE TABLE IF NOT EXISTS chat_messages (
+    id SERIAL PRIMARY KEY, chat_id TEXT NOT NULL, name TEXT DEFAULT '', phone TEXT DEFAULT '',
+    sender TEXT NOT NULL, text TEXT DEFAULT '', image_url TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT NOW());
+  ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS image_url TEXT DEFAULT '';
+  CREATE INDEX IF NOT EXISTS chat_messages_chat_idx ON chat_messages (chat_id, id);
+  CREATE TABLE IF NOT EXISTS notifications (
+    id SERIAL PRIMARY KEY, target TEXT NOT NULL DEFAULT 'all', title TEXT DEFAULT '', body TEXT DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW());
+`).catch(e => console.error('chat/notification table error:', e.message));
+
+function isAdminReq(req) {
+  const token = req.headers.authorization?.replace('Bearer ', '');
+  return !!token && token.startsWith('admin_');
+}
+const digits = s => String(s || '').replace(/\D/g, '').slice(-9);          // 0712345678 -> 712345678
+const CHAT_COLS = `id, sender AS "from", text, image_url, (EXTRACT(EPOCH FROM created_at) * 1000)::float8 AS ts`;
+const okImage = u => !u || /^https:\/\/res\.cloudinary\.com\//.test(u);
+
+// ---- customer ----
+app.post('/api/chat/send', async (req, res) => {
+  try {
+    const { chatId, name, phone, text, image } = req.body || {};
+    const msg = String(text || '').trim().slice(0, 1000), img = String(image || '');
+    if (!chatId || String(chatId).length > 60 || (!msg && !img) || !okImage(img)) return res.status(400).json({ error: 'Invalid message' });
+    await pool.query('INSERT INTO chat_messages (chat_id,name,phone,sender,text,image_url) VALUES ($1,$2,$3,$4,$5,$6)',
+      [String(chatId), String(name || 'Guest').slice(0, 80), String(phone || '').slice(0, 20), 'customer', msg, img]);
+    sendTelegram(`💬 LIVE CHAT\n${name || 'Guest'} ${phone || ''}\n\n${msg || '📷 Photo'}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/chat/messages', async (req, res) => {
+  try {
+    const r = await pool.query(`SELECT ${CHAT_COLS} FROM chat_messages WHERE chat_id=$1 AND sender='agent' AND id>$2 ORDER BY id LIMIT 100`,
+      [String(req.query.chatId || ''), parseInt(req.query.after) || 0]);
+    res.json({ messages: r.rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// site-wide notices (target 'all') + ones sent to this customer's phone
+app.get('/api/notifications', async (req, res) => {
+  try {
+    const r = await pool.query(`SELECT id, title, body, target, (EXTRACT(EPOCH FROM created_at)*1000)::float8 AS ts FROM notifications
+      WHERE (target='all' OR target=$1) AND id>$2 ORDER BY id DESC LIMIT 20`, [digits(req.query.phone) || '-', parseInt(req.query.after) || 0]);
+    res.json({ notifications: r.rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---- admin: chats ----
+app.get('/api/admin/chat/threads', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const r = await pool.query(`SELECT DISTINCT ON (chat_id) chat_id AS id, name, phone, text, image_url, sender
+      FROM chat_messages ORDER BY chat_id, id DESC`);
+    res.json({ threads: r.rows.map(x => ({ id: x.id, name: x.name, phone: x.phone, last: { text: x.text || (x.image_url ? '📷 Photo' : ''), from: x.sender } })) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/admin/chat/:id', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const r = await pool.query(`SELECT ${CHAT_COLS} FROM chat_messages WHERE chat_id=$1 ORDER BY id LIMIT 500`, [req.params.id]);
+    res.json({ messages: r.rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/admin/chat/:id/reply', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const msg = String(req.body?.text || '').trim().slice(0, 1000);
+    if (!msg) return res.status(400).json({ error: 'text required' });
+    await pool.query('INSERT INTO chat_messages (chat_id,sender,text) VALUES ($1,$2,$3)', [req.params.id, 'agent', msg]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// start a chat with a customer by phone (they must be signed in to see it in chat; they also get a notification)
+app.post('/api/admin/chat/start', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const { phone, name, text } = req.body || {}, d = digits(phone), msg = String(text || '').trim().slice(0, 1000);
+    if (d.length < 9 || !msg) return res.status(400).json({ error: 'Phone and message required' });
+    const id = 'p' + d;
+    await pool.query('INSERT INTO chat_messages (chat_id,name,phone,sender,text) VALUES ($1,$2,$3,$4,$5)', [id, String(name || '').slice(0, 80), String(phone), 'agent', msg]);
+    await pool.query('INSERT INTO notifications (target,title,body) VALUES ($1,$2,$3)', [d, 'New message from support', msg.slice(0, 120)]);
+    res.json({ ok: true, id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/admin/chat/:id/message/:mid', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    await pool.query('DELETE FROM chat_messages WHERE chat_id=$1 AND id=$2', [req.params.id, parseInt(req.params.mid)]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/admin/chat/:id', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    await pool.query('DELETE FROM chat_messages WHERE chat_id=$1', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---- admin: notifications / website announcements ----
+app.get('/api/admin/notifications', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const r = await pool.query('SELECT id, target, title, body FROM notifications ORDER BY id DESC LIMIT 100');
+    res.json({ notifications: r.rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/admin/notifications', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const { title, body, phone } = req.body || {};
+    if (!String(title || '').trim()) return res.status(400).json({ error: 'Title required' });
+    const target = phone ? digits(phone) : 'all';
+    await pool.query('INSERT INTO notifications (target,title,body) VALUES ($1,$2,$3)', [target, String(title).slice(0, 120), String(body || '').slice(0, 500)]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/admin/notifications/:id', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    await pool.query('DELETE FROM notifications WHERE id=$1', [parseInt(req.params.id)]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ==================== REVIEWS, LIKES, FLASH SALES, ADVERT SLIDES ====================
+pool.query(`
+  CREATE TABLE IF NOT EXISTS product_reviews (id SERIAL PRIMARY KEY, product_id INT, who TEXT, name TEXT, rating INT, text TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT NOW());
+  CREATE TABLE IF NOT EXISTS product_likes (product_id INT, who TEXT, PRIMARY KEY (product_id, who));
+  CREATE TABLE IF NOT EXISTS flash_sales (id SERIAL PRIMARY KEY, title TEXT, percent INT, ends_at TIMESTAMPTZ, product_ids INT[] DEFAULT '{}');
+  CREATE TABLE IF NOT EXISTS ad_slides (id SERIAL PRIMARY KEY, image_url TEXT, caption TEXT DEFAULT '', created_at TIMESTAMPTZ DEFAULT NOW());
+`).catch(e => console.error('promo table error:', e.message));
+
+app.get('/api/ratings', async (req, res) => {          // stars + likes for every product card
+  try {
+    const a = await pool.query('SELECT product_id AS id, ROUND(AVG(rating),1)::float8 AS avg, COUNT(*)::int AS n FROM product_reviews GROUP BY product_id');
+    const l = await pool.query('SELECT product_id AS id, COUNT(*)::int AS likes FROM product_likes GROUP BY product_id');
+    const out = {};
+    a.rows.forEach(r => out[r.id] = { avg: r.avg, n: r.n, likes: 0 });
+    l.rows.forEach(r => { out[r.id] = out[r.id] || { avg: 0, n: 0 }; out[r.id].likes = r.likes; });
+    res.json({ ratings: out });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/products/:id/reviews', async (req, res) => {
+  try {
+    const id = parseInt(req.params.id), who = String(req.query.who || '');
+    const r = await pool.query(`SELECT id, name, rating, text, (EXTRACT(EPOCH FROM created_at)*1000)::float8 AS ts FROM product_reviews WHERE product_id=$1 ORDER BY id DESC LIMIT 30`, [id]);
+    const l = await pool.query('SELECT COUNT(*)::int AS n, BOOL_OR(who=$2) AS mine FROM product_likes WHERE product_id=$1', [id, who]);
+    const avg = r.rows.length ? r.rows.reduce((s, x) => s + x.rating, 0) / r.rows.length : 0;
+    res.json({ reviews: r.rows, avg: Math.round(avg * 10) / 10, likes: l.rows[0].n, liked: !!l.rows[0].mine });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/products/:id/review', async (req, res) => {
+  try {
+    const id = parseInt(req.params.id), { who, name, rating, text } = req.body || {}, n = parseInt(rating);
+    if (!who || !(n >= 1 && n <= 5)) return res.status(400).json({ error: 'Choose 1 to 5 stars' });
+    if (!String(name || '').trim()) return res.status(400).json({ error: 'Enter your name' });
+    const dup = await pool.query('SELECT 1 FROM product_reviews WHERE product_id=$1 AND who=$2', [id, String(who)]);
+    if (dup.rows.length) return res.status(409).json({ error: 'You already reviewed this product' });
+    await pool.query('INSERT INTO product_reviews (product_id,who,name,rating,text) VALUES ($1,$2,$3,$4,$5)', [id, String(who).slice(0, 60), String(name).slice(0, 60), n, String(text || '').slice(0, 500)]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/products/:id/like', async (req, res) => {   // tap again to unlike
+  try {
+    const id = parseInt(req.params.id), who = String((req.body || {}).who || '').slice(0, 60);
+    if (!who) return res.status(400).json({ error: 'who required' });
+    const d = await pool.query('DELETE FROM product_likes WHERE product_id=$1 AND who=$2', [id, who]);
+    if (!d.rowCount) await pool.query('INSERT INTO product_likes (product_id,who) VALUES ($1,$2)', [id, who]);
+    const c = await pool.query('SELECT COUNT(*)::int AS n FROM product_likes WHERE product_id=$1', [id]);
+    res.json({ liked: !d.rowCount, likes: c.rows[0].n });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/promos', async (req, res) => {
+  try {
+    const f = await pool.query(`SELECT id, title, percent, product_ids, (EXTRACT(EPOCH FROM ends_at)*1000)::float8 AS ends FROM flash_sales WHERE ends_at > NOW() ORDER BY id DESC LIMIT 1`);
+    const s = await pool.query('SELECT id, image_url, caption FROM ad_slides ORDER BY id DESC LIMIT 20');
+    res.json({ flash: f.rows[0] || null, slides: s.rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/admin/flash', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const { title, percent, ends_at, product_ids } = req.body || {}, p = parseInt(percent);
+    if (!(p >= 1 && p <= 90) || !ends_at || !Array.isArray(product_ids) || !product_ids.length) return res.status(400).json({ error: 'Percent (1-90), end time and products required' });
+    await pool.query('DELETE FROM flash_sales');
+    await pool.query('INSERT INTO flash_sales (title,percent,ends_at,product_ids) VALUES ($1,$2,$3,$4)', [String(title || 'Flash Sale').slice(0, 60), p, new Date(ends_at), product_ids.map(Number)]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/admin/flash', async (req, res) => {
+  try { if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' }); await pool.query('DELETE FROM flash_sales'); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/admin/slides', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const { image_url, caption } = req.body || {};
+    if (!okImage(image_url) || !image_url) return res.status(400).json({ error: 'Upload a photo first' });
+    await pool.query('INSERT INTO ad_slides (image_url,caption) VALUES ($1,$2)', [image_url, String(caption || '').slice(0, 120)]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/admin/slides/:id', async (req, res) => {
+  try { if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' }); await pool.query('DELETE FROM ad_slides WHERE id=$1', [parseInt(req.params.id)]); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/admin/reviews', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const r = await pool.query(`SELECT r.id, r.name, r.rating, r.text, p.name AS product FROM product_reviews r LEFT JOIN products p ON p.id=r.product_id ORDER BY r.id DESC LIMIT 100`);
+    res.json({ reviews: r.rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/admin/reviews/:id', async (req, res) => {
+  try { if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' }); await pool.query('DELETE FROM product_reviews WHERE id=$1', [parseInt(req.params.id)]); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ==================== START ====================
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
