@@ -4,7 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Lipa Mdogo Mdogo Center - Phones on Installments in Kenya</title>
-<script src="https://js.paystack.co/v1/inline.js"></script>
 <style>
   :root {
     --blue: #1976d2;
@@ -2139,8 +2138,7 @@
     </span>
   </div>
   <div class="fb-desc">
-    <strong>Office/Sales:</strong> 0709-221-544<br>
-    <strong>Office:</strong> 0709-221-544<br>
+    <strong>Call / Sales:</strong> 0769-798-473<br>
     Available <strong>8AM to 8PM, Monday to Saturday</strong> for orders and support.
   </div>
 </div>
@@ -2172,8 +2170,7 @@
 
   <div class="foot-heading">Our Contacts</div>
   <div class="foot-contact">
-    <strong>Office/Sales:</strong> 0709-221-544<br>
-    <strong>Office:</strong> 0709-221-544<br>
+    <strong>Call / Sales:</strong> 0769-798-473<br>
     <strong>Email:</strong> info@lipamdogomdogo.com<br>
     <strong>Free delivery countrywide · Pay only the deposit</strong>
   </div>
@@ -2476,13 +2473,21 @@
       <div class="signin-msg" id="resetMsg"></div>
 
       <p style="font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:18px;">
-        Enter your phone number and set a new password.
+        Enter your phone number and tap "Get a reset code". Our team will call or message you to confirm it is you, then give you a 6-digit code.
       </p>
 
       <div class="signin-field">
         <label>Phone Number <span class="req">*</span></label>
         <div class="signin-input">
           <input type="tel" id="resetPhone" placeholder="0712345678" maxlength="10">
+        </div>
+      </div>
+
+      <button type="button" class="btn-signin" style="background:#455a64;margin-bottom:14px" id="resetCodeBtn" onclick="requestResetCode()">Get a reset code</button>
+      <div class="signin-field">
+        <label>Reset code <span class="req">*</span></label>
+        <div class="signin-input">
+          <input type="text" id="resetCode" inputmode="numeric" maxlength="6" placeholder="6-digit code from our team">
         </div>
       </div>
 
@@ -2537,7 +2542,7 @@
 
       <div class="signin-field">
         <label>Phone Number <span class="req">*</span></label>
-        <div class="signin-input"><input type="tel" id="signupPhone" placeholder="0782628540" maxlength="10"></div>
+        <div class="signin-input"><input type="tel" id="signupPhone" placeholder="0712345678" maxlength="10"></div>
       </div>
 
       <div class="signin-field">
@@ -2766,18 +2771,18 @@
     </div>
 
     <div class="checkout-actions">
-      <button class="btn-checkout-wa" onclick="payWithPaystack()">
+      <button class="btn-checkout-wa" onclick="submitCheckoutWhatsApp()">
         <svg viewBox="0 0 24 24" fill="currentColor">
           <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/>
         </svg>
         Place Order
       </button>
-      <button class="btn-checkout-pay" onclick="payWithPaystack()">
+      <button class="btn-checkout-pay" onclick="submitCheckoutDeposit()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
           <rect x="2" y="6" width="20" height="12" rx="2"/>
           <circle cx="12" cy="12" r="2.5"/>
         </svg>
-        Pay Deposit — M-Pesa / Card
+        Pay Deposit — M-Pesa
       </button>
     </div>
 
@@ -3517,7 +3522,7 @@ function openCategoryPage(category) {
     document.getElementById('bpGrid').innerHTML = `<div style="grid-column:1/-1;padding:60px 20px;text-align:center;color:#757575;">
       <div style="font-size:44px;margin-bottom:12px;">📦</div>
       <div style="font-weight:800;color:#212121;margin-bottom:6px;">Coming Soon</div>
-      <div style="font-size:13.5px;line-height:1.6;">We're adding ${category} to our catalogue.<br>Call us on <strong>0709-221-544</strong> if you need one now.</div>
+      <div style="font-size:13.5px;line-height:1.6;">We're adding ${category} to our catalogue.<br>Call us on <strong>0769-798-473</strong> if you need one now.</div>
     </div>`;
     document.getElementById('brandPage').classList.add('show');
     document.getElementById('brandPage').scrollTop = 0;
@@ -3539,7 +3544,7 @@ function openCategoryPage(category) {
     : `<div style="grid-column:1/-1;padding:60px 20px;text-align:center;color:#757575;">
         <div style="font-size:44px;margin-bottom:12px;">📦</div>
         <div style="font-weight:700;">No items yet</div>
-        <div style="font-size:13px;margin-top:6px;">Call us on <strong>0709-221-544</strong>.</div>
+        <div style="font-size:13px;margin-top:6px;">Call us on <strong>0769-798-473</strong>.</div>
       </div>`;
 
   document.getElementById('brandPage').classList.add('show');
@@ -4161,7 +4166,7 @@ function chatQuick(type) {
 function handleBotReply(input) {
   const t = input.toLowerCase();
   if (t === 'whatsapp' || t.includes('human') || t.includes('agent') || t.includes('talk to')) {
-    botSay('Sure! Connect with our team on WhatsApp for personal help.<br><br>our office on 0709-221-544<br><br>We reply within minutes during working hours (8AM – 8PM).');
+    botSay('Sure! Connect with our team on WhatsApp for personal help.<br><br>our office on 0769-798-473<br><br>We reply within minutes during working hours (8AM – 8PM).');
     return;
   }
   if (t === 'prices' || t.includes('price') || t.includes('cost') || t.includes('how much')) {
@@ -4196,7 +4201,7 @@ function handleBotReply(input) {
     botSay('You\'re welcome! 😊 When ready, tap <strong>Place Order</strong> on any product.');
     return;
   }
-  botSay('I\'m not sure about that one 🤔<br><br>Try asking about:<br>• Prices<br>• Deposit<br>• Delivery<br>• Requirements<br><br>Or our office on 0709-221-544.');
+  botSay('I\'m not sure about that one 🤔<br><br>Try asking about:<br>• Prices<br>• Deposit<br>• Delivery<br>• Requirements<br><br>Or our office on 0769-798-473.');
 }
 
 // ==================== API CONFIG ====================
@@ -4276,150 +4281,7 @@ async function loadDataFromAPI() {
   }
 }
 
-// ==================== PAYSTACK CONFIG ====================
-const PAYSTACK_PUBLIC_KEY = "pk_live_30ed3f8c28dd42e9e91f228bc49c325df3cea75b";
-
-// ==================== PAYSTACK PAYMENT ====================
-async function payWithPaystack() {
-  let retries = 0;
-  while (typeof PaystackPop === 'undefined' && retries < 10) {
-    await new Promise(r => setTimeout(r, 500));
-    retries++;
-  }
-
-  if (typeof PaystackPop === 'undefined') {
-    try {
-      await new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = 'https://js.paystack.co/v1/inline.js';
-        s.onload = resolve;
-        s.onerror = reject;
-        document.head.appendChild(s);
-      });
-      await new Promise(r => setTimeout(r, 500));
-    } catch (e) {
-      console.error('Paystack script load failed:', e);
-      alert('Payment system is loading. Please wait 10 seconds and tap again.');
-      return;
-    }
-  }
-
-  if (typeof PaystackPop === 'undefined') {
-    alert('Payment system not available. Please reload the page and try again.');
-    return;
-  }
-
-  const info = validateCheckout();
-  if (!info) return;
-
-  const cart = getCart();
-  if (!cart.length) { alert('Your cart is empty.'); return; }
-
-  const totalValue = cart.reduce((sum, item) => sum + (Number(item.price) * item.qty), 0);
-
-  const orderData = {
-    items: cart,
-    totalValue: totalValue,
-    name: info.name,
-    phone: info.phone,
-    location: info.location,
-    notes: info.notes,
-    status: 'pending',
-    created_at: new Date().toISOString()
-  };
-
-  try {
-    const handler = PaystackPop.setup({
-      key: PAYSTACK_PUBLIC_KEY,
-      email: info.email || (info.phone.replace(/\D/g, '') + '@lipamdogomdogo.com'),
-      amount: Math.round(totalValue * 100),
-      currency: 'KES',
-      ref: 'LMD-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
-      metadata: {
-        custom_fields: [
-          { display_name: 'Customer Name', variable_name: 'customer_name', value: info.name },
-          { display_name: 'Phone', variable_name: 'phone', value: info.phone },
-          { display_name: 'Delivery', variable_name: 'location', value: info.location },
-          { display_name: 'Items', variable_name: 'items', value: cart.map(i => i.name + ' x' + i.qty).join(', ') }
-        ]
-      },
-      callback: function(response) {
-        handlePaystackSuccess(response, info, cart, totalValue);
-      },
-      onClose: function() {
-        alert('Payment cancelled.\n\nYour cart is still saved. You can try again anytime.');
-      }
-    });
-
-    handler.openIframe();
-  } catch (e) {
-    console.error('Paystack error:', e.message, e);
-    alert('Payment error: ' + e.message + '\n\nPlease try "Place Order" instead.');
-  }
-}
-
-// ==================== HANDLE PAYSTACK SUCCESS ====================
-async function handlePaystackSuccess(response, info, cart, totalValue) {
-  const orderData = {
-    name: info.name,
-    phone: info.phone,
-    email: info.email || '',
-    county: info.county || '',
-    area: info.area || '',
-    landmark: info.landmark || '',
-    location: info.location,
-    notes: info.notes || '',
-    items: cart,
-    totalValue: totalValue,
-    depositTotal: cart.reduce((s, i) => s + (Number(i.deposit || i.price) * i.qty), 0),
-    status: 'pending',
-    payment_ref: response.reference,
-    payment_status: 'paid'
-  };
-
-  let savedOrder = { ...orderData, id: 'ORD-' + Date.now(), created_at: new Date().toISOString() };
-
-  try {
-    const res = await fetch(API_BASE + '/api/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(orderData)
-    });
-    if (res.ok) {
-      const data = await res.json();
-      savedOrder = data.order;
-      console.log('✅ Paid order saved to API:', savedOrder.ref);
-    }
-  } catch (e) {
-    console.warn('⚠️ API save failed:', e.message);
-  }
-
-  const orders = JSON.parse(localStorage.getItem('lmd_orders') || '[]');
-  orders.unshift(savedOrder);
-  if (orders.length > 50) orders.length = 50;
-  localStorage.setItem('lmd_orders', JSON.stringify(orders));
-
-  saveCart([]);
-  renderCart();
-  closeCheckoutModal();
-  closeAllPanels();
-
-  const waText = encodeURIComponent(
-    'Hi Lipa Mdogo Mdogo,\n\n' +
-    '✅ PAYMENT CONFIRMED\n\n' +
-    'Ref: ' + response.reference + '\n' +
-    'Amount: KSh ' + totalValue.toLocaleString() + '\n\n' +
-    'Items:\n' +
-    cart.map(i => '• ' + i.name + ' × ' + i.qty).join('\n') +
-    '\n\n👤 ' + info.name + '\n📞 ' + info.phone + '\n📍 ' + info.location +
-    '\n\nPlease arrange delivery.'
-  );
-
-  setTimeout(() => {
-    alert('✅ Payment Successful!\n\nRef: ' + response.reference + '\nAmount: KSh ' + totalValue.toLocaleString() + '\n\nOrder received.');
-    /* WhatsApp removed */
-  }, 300);
-  }// ==================== KENYA LOCATIONS DATA ====================
+// ==================== KENYA LOCATIONS DATA ====================
 const KENYA_LOCATIONS = {
   "Nairobi": {
     estates: ["Westlands", "Kilimani", "Kileleshwa", "Lavington", "Karen", "Langata", "Kasarani", "Embakasi", "Donholm", "Umoja", "Kayole", "Buruburu", "South B", "South C", "Parklands", "Riverside", "Runda", "Muthaiga", "Gigiri", "Roysambu", "Zimmerman", "Kahawa", "Kahawa West", "Utawala", "Ruai", "Pipeline", "Imara Daima", "Kawangware", "Dagoretti", "Kangemi", "Mountain View", "Eastleigh", "Ngara", "Kitisuru", "Spring Valley", "Loresho", "Highridge", "Hurlingham", "Komarock", "Tassia", "Syokimau", "Kariobangi", "Dandora", "Mathare", "Kibera", "Korogocho", "Baba Dogo", "Industrial Area"],
@@ -4718,14 +4580,8 @@ async function submitCheckoutWhatsApp() {
   closeAllPanels();
 
   setTimeout(() => {
-    alert('✅ Order sent!\n\nRef: ' + order.id + '\n\nView in My Orders: tap 👤 → My Orders');
+    alert('✅ Order sent!\n\nRef: ' + (order.ref || order.id) + '\n\nView in My Orders: tap 👤 → My Orders');
   }, 400);
-}
-
-function submitCheckoutPay() {
-  const info = validateCheckout();
-  if (!info) return;
-  alert('💳 Paystack card/M-Pesa checkout coming soon.\n\nFor now, please use "Place Order" to complete your order.');
 }
 
 // ==================== GPS ====================
@@ -5133,6 +4989,22 @@ async function doSignup() {
 }
 
 // ==================== PASSWORD RESET ====================
+async function requestResetCode() {
+  const phone = document.getElementById('resetPhone').value.trim();
+  const msg = document.getElementById('resetMsg');
+  const btn = document.getElementById('resetCodeBtn');
+  msg.className = 'signin-msg'; msg.textContent = '';
+  if (!phone || phone.replace(/\D/g, '').length < 9) { msg.className = 'signin-msg err'; msg.textContent = 'Please enter your phone number.'; return; }
+  btn.disabled = true;
+  try {
+    const res = await fetch(API_BASE + '/api/reset-password/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: phone }) });
+    const data = await res.json().catch(() => ({}));
+    msg.className = 'signin-msg ' + (res.ok ? 'ok' : 'err');
+    msg.textContent = res.ok ? 'Request sent. Our team will contact you on this number with your code. Enter it below.' : (data.error || 'Could not send the request.');
+  } catch (e) { msg.className = 'signin-msg err'; msg.textContent = 'Network error. Check your connection.'; }
+  btn.disabled = false;
+}
+
 async function doPasswordReset() {
   const phone = document.getElementById('resetPhone').value.trim();
   const pwd = document.getElementById('resetNewPwd').value;
@@ -5166,7 +5038,7 @@ async function doPasswordReset() {
     const res = await fetch(API_BASE + '/api/reset-password', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: phone, newPassword: pwd })
+      body: JSON.stringify({ phone: phone, code: (document.getElementById('resetCode').value || '').trim(), newPassword: pwd })
     });
     const data = await res.json();
 
@@ -5391,7 +5263,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 <div id="noteBar" style="display:none;position:fixed;top:0;left:0;right:0;z-index:5000;background:#0d47a1;color:#fff;padding:10px 14px;align-items:center;gap:10px;box-shadow:0 2px 8px rgba(0,0,0,.3)"><div style="flex:1" onclick="noteClose(true)"><b style="display:block;font-size:14px"></b><span style="font-size:12.5px;opacity:.92"></span></div><button onclick="noteClose(false)" style="border:0;background:none;color:#fff;font-size:22px">×</button></div>
 <div class="fp" id="contactsPage"><div class="fp-top"><button onclick="closeFP('contactsPage')" aria-label="Back">←</button>Our Contacts</div>
 <div class="fp-body">
-<div class="fp-card"><h3>Office &amp; Sales</h3><div>0709-221-544</div><a class="big" href="tel:0709221544">Call now</a></div>
+<div class="fp-card"><h3>Office &amp; Sales</h3><div>0769-798-473</div><a class="big" href="tel:0769798473">Call now</a></div>
 <div class="fp-card"><h3>Live chat</h3><div>Chat with our team inside the app. We reply in minutes.</div><a class="big" href="#" onclick="closeFP('contactsPage');openChatPage();return false;">Start live chat</a></div>
 <div class="fp-card"><h3>Delivery</h3><div>24hrs Countrywide</div></div></div></div>
 
@@ -5571,5 +5443,128 @@ async function sendReview(id){if(!RV.n)return alert('Tap the stars to rate');var
  if(!r.ok)return alert(j.error||'Could not send');RV.n=0;loadReviews(id);try{RT=(await (await fetch(API_BASE+'/api/ratings')).json()).ratings||RT}catch(e){}}
 async function likeProduct(id){try{await fetch(API_BASE+'/api/products/'+id+'/like',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({who:whoAmI()})});loadReviews(id);}catch(e){}}
 </script>
+<style>
+#chatPage .m.card{align-self:stretch;max-width:100%;background:#fff;border:1px solid #e3e8ef;border-radius:14px;padding:12px 14px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+#chatPage .m.st{align-self:center;background:#eef2f7;color:#37474f;font-size:13px;text-align:center;border-radius:12px;max-width:92%}
+#chatPage .m.st.bad{background:#fff3e0;color:#8a4b00}
+#chatPage .m .ai{display:inline-block;font-size:10px;font-weight:700;background:#e8f0fe;color:#1a56c4;border-radius:8px;padding:1px 6px;margin-bottom:3px}
+.pc-h{display:flex;align-items:center;gap:8px;font-weight:800;font-size:15px;color:#0f2a4a;margin-bottom:6px}
+.pc-h i{font-style:normal;background:#e8f5e9;color:#1b7a3a;border-radius:8px;padding:2px 7px;font-size:11px}
+.pc-row{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;padding:3px 0;color:#37474f}
+.pc-row b{color:#0f2a4a;text-align:right}
+.pc-big{font-size:22px;font-weight:900;color:#0d47a1;margin:4px 0 8px}
+.pc-in{width:100%;box-sizing:border-box;border:1px solid #cfd8dc;border-radius:10px;padding:11px 12px;font-size:16px;margin:4px 0 8px}
+.pc-btn{width:100%;border:0;border-radius:10px;padding:13px;font-weight:800;font-size:15px;color:#fff;background:#1b8f3a}
+.pc-btn.alt{background:#1976d2}.pc-btn:disabled{opacity:.6}
+.pc-wait{background:#fff8e1;border:1px solid #ffe082;color:#6d4c00;border-radius:10px;padding:10px;font-size:13.5px}
+.pc-ok{background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;border-radius:10px;padding:10px;font-size:14px;font-weight:700}
+.pc-note{font-size:12px;color:#607d8b;margin-top:6px}
+.pc-cp{border:1px solid #cfd8dc;background:#f5f7fa;border-radius:8px;padding:3px 9px;font-size:12px;margin-left:6px}
+</style>
+<script>
+// ===== Deposit payment inside the live chat (HashBack / PayBuddy cards, Paybill details, order + receipt cards) =====
+(function(){
+var TTL=120000;
+CP.cards={};CP.since=0;
+function el(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e}
+function X(s){return esc3(s)}
+function K(n){return 'KES '+Number(n||0).toLocaleString()}
+function timeSmall(ts){var t=document.createElement('small');t.textContent=new Date(ts||Date.now()).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});return t}
+function cardHtml(m){
+ var d=m.data||{};
+ if(m.type==='order'){
+  var rows=(d.items||[]).map(function(i){return '<div class="pc-row"><span>'+X(i.name)+(i.qty>1?' × '+i.qty:'')+'</span><b>'+K(i.price*i.qty)+'</b></div>'}).join('');
+  return '<div class="pc-h">🧾 Your order <i>'+(d.status==='paid'?'DEPOSIT PAID':'AWAITING DEPOSIT')+'</i></div>'+rows+
+   '<div class="pc-row"><span>Total</span><b>'+K(d.total)+'</b></div><div class="pc-row"><span>Deposit to pay now</span><b>'+K(d.deposit)+'</b></div><div class="pc-row"><span>Balance in installments</span><b>'+K(d.balance)+'</b></div>'+
+   '<div class="pc-note">Ref '+X(d.ref)+' · Delivery: '+X(d.location||'')+'</div>';}
+ if(m.type==='hashpay'){
+  var via=d.provider==='paybuddy'?'PayBuddy':'HashBack',pending=d.hpState==='pending'&&(d.provider==='paybuddy'||Date.now()-(d.pendingAt||0)<TTL+5000);
+  var head='<div class="pc-h">💳 Pay deposit via '+via+'<i>M-PESA</i></div><div class="pc-big">'+K(d.amount)+'</div><div class="pc-note" style="margin:-4px 0 6px">'+X(d.summary||'')+'</div>';
+  if(d.hpState==='paid')return head+'<div class="pc-ok">✔ Payment received. Thank you!</div>';
+  if(pending)return head+'<div class="pc-wait">'+(d.provider==='paybuddy'?'⏳ Request received. Our team is sending the M-Pesa prompt to <b>'+X(d.phone)+'</b>. Keep your phone nearby.':'📲 Check your phone <b>'+X(d.phone)+'</b> and enter your M-Pesa PIN. Waiting for confirmation…')+'</div>';
+  return head+'<label class="pc-note">M-Pesa number</label><input class="pc-in" data-role="phone" inputmode="tel" value="'+X(d.phone||'')+'" placeholder="07XXXXXXXX"><button class="pc-btn" data-role="pay">Pay '+K(d.amount)+' to Lipa Mdogo Mdogo via '+via+'</button><div class="pc-note">You will receive an M-Pesa prompt. Your order is confirmed after the deposit is received.</div>';}
+ if(m.type==='payment'){
+  if(d.state==='paid')return '<div class="pc-h">💳 Payment details</div><div class="pc-ok">✔ Payment received. Thank you!</div>';
+  var acc=d.account?'<div class="pc-row"><span>Account number</span><b>'+X(d.account)+' <button class="pc-cp" data-copy="'+X(d.account)+'">Copy</button></b></div>':'';
+  return '<div class="pc-h">💳 Pay deposit via M-Pesa</div><div class="pc-big">'+K(d.amount)+'</div><div class="pc-row"><span>'+X(d.accountLabel)+'</span><b>'+X(d.number)+' <button class="pc-cp" data-copy="'+X(d.number)+'">Copy</button></b></div>'+acc+
+   (d.showAccountName&&d.name?'<div class="pc-row"><span>Name</span><b>'+X(d.name)+'</b></div>':'')+
+   (d.state==='claimed'?'<div class="pc-wait" style="margin-top:8px">Thank you. We are verifying your payment…</div>':'<button class="pc-btn alt" data-role="paid" style="margin-top:8px">I have paid</button>')+
+   (d.showPaymentNotice?'<div class="pc-note">Open M-Pesa, choose Lipa na M-Pesa, enter the details above, then tap "I have paid".</div>':'');}
+ if(m.type==='receipt')return '<div class="pc-h">✅ Deposit received</div><div class="pc-ok">'+K(d.paid||d.deposit)+' received'+(d.receipt?' · M-Pesa '+X(d.receipt):'')+'</div><div class="pc-row"><span>Balance in installments</span><b>'+K(d.balance)+'</b></div><div class="pc-note">Next: a quick KYC check, then we arrange delivery. Order '+X(d.ref)+'.</div>';
+ return '';
+}
+function build(m){
+ var d=document.createElement('div');
+ if(['order','hashpay','payment','receipt'].indexOf(m.type)>-1){
+  d.className='m card';d.innerHTML=cardHtml(m);d.appendChild(timeSmall(m.ts));
+  if(m.data&&m.data.hidden)d.style.display='none';
+  return d;}
+ if(m.type==='status'){d.className='m st'+((m.data&&m.data.kind&&m.data.kind!=='pending')?' bad':'');d.textContent=m.text;return d;}
+ d.className='m '+(m.from==='customer'?'me':'them');
+ if(m.ai){var b=el('span','ai','Assistant');d.appendChild(b);d.appendChild(document.createElement('br'));}
+ if(m.image_url){var a=document.createElement('a');a.href=m.image_url;a.target='_blank';var im=document.createElement('img');im.src=m.image_url;im.style.cssText='max-width:100%;border-radius:10px;display:block;margin-bottom:4px';a.appendChild(im);d.appendChild(a);}
+ if(m.text){var s=document.createElement('span');s.textContent=m.text;d.appendChild(s);}
+ d.appendChild(timeSmall(m.ts));return d;
+}
+cpAdd=function(m){
+ if(CP.seen[m.id])return;CP.seen[m.id]=1;
+ var box=document.getElementById('cpMsgs'),d=build(m);box.appendChild(d);
+ if(m.type&&m.type!=='text'&&m.type!=='status')CP.cards[m.id]={m:m,el:d};
+ box.scrollTop=box.scrollHeight;if(typeof m.id==='number'&&m.id>CP.last)CP.last=m.id;
+};
+function refresh(m){var c=CP.cards[m.id];if(!c)return;var keep=null;
+ var inp=c.el.querySelector('[data-role=phone]');if(inp&&document.activeElement===inp)return; // never wipe what the customer is typing
+ var n=build(m);c.el.replaceWith(n);CP.cards[m.id]={m:m,el:n};}
+cpPoll=async function(){
+ try{
+  var r=await fetch(API_BASE+'/api/chat/messages?chatId='+encodeURIComponent(CP.id)+'&after='+CP.last+'&since='+CP.since),j=await r.json();
+  (j.updated||[]).forEach(refresh);(j.messages||[]).forEach(cpAdd);if(j.now)CP.since=j.now;
+  // a prompt that has timed out on screen goes back to the Pay button without waiting for the server
+  Object.keys(CP.cards).forEach(function(k){var c=CP.cards[k],d=c.m.data||{};if(c.m.type==='hashpay'&&d.hpState==='pending'&&d.provider!=='paybuddy'&&Date.now()-(d.pendingAt||0)>TTL+5000){d.hpState='idle';refresh(c.m);}});
+ }catch(e){}
+};
+openChatPage=function(){
+ var u=cpUser(),id=u.phone?'p'+cpDigits(u.phone):(localStorage.getItem('lmd_chat_id')||CP.id);
+ if(id!==CP.id){CP.id=id;CP.last=0;CP.since=0;CP.seen={};CP.cards={};document.getElementById('cpMsgs').innerHTML='';}
+ openFP('chatPage');
+ if(!document.getElementById('cpMsgs').children.length)cpAdd({id:'welcome',from:'agent',text:'Hi! 👋 I can help you choose a product and place your order. What are you looking for?',ts:Date.now()});
+ cpPoll();cpStop();CP.timer=setInterval(cpPoll,3000);fitChat();
+};
+document.addEventListener('click',async function(e){
+ var t=e.target;if(!t||!t.closest)return;
+ var cp=t.closest('[data-copy]');if(cp){try{await navigator.clipboard.writeText(cp.getAttribute('data-copy'));cp.textContent='Copied';setTimeout(function(){cp.textContent='Copy'},1500)}catch(x){}return;}
+ var btn=t.closest('[data-role=pay],[data-role=paid]');if(!btn)return;
+ var cardEl=btn.closest('.m.card'),id=Object.keys(CP.cards).filter(function(k){return CP.cards[k].el===cardEl})[0];if(!id)return;
+ var d=CP.cards[id].m.data||{};btn.disabled=true;
+ try{
+  var res,j;
+  if(btn.getAttribute('data-role')==='pay'){
+   var phone=(cardEl.querySelector('[data-role=phone]')||{}).value||'';
+   res=await fetch(API_BASE+'/api/chat/hashpay/pay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chatId:CP.id,ref:d.ref,phone:phone})});
+  }else res=await fetch(API_BASE+'/api/chat/paid',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chatId:CP.id,ref:d.ref})});
+  j=await res.json().catch(function(){return{}});
+  if(!res.ok||j.error){cpAdd({id:'e'+Date.now(),type:'status',from:'agent',text:j.error||'Something went wrong. Please try again.',data:{kind:'failed'},ts:Date.now()});btn.disabled=false;}
+  cpPoll();
+ }catch(x){btn.disabled=false;cpAdd({id:'e'+Date.now(),type:'status',from:'agent',text:'No connection. Please check your internet and try again.',data:{kind:'failed'},ts:Date.now()});}
+});
+// ===== Checkout: Place Order (as before) and Pay Deposit (opens the live chat with the payment card) =====
+window.submitCheckoutDeposit=async function(){
+ var info=validateCheckout();if(!info)return;
+ var cart=getCart();if(!cart.length){alert('Your cart is empty.');return;}
+ var btns=document.querySelectorAll('.btn-checkout-pay');btns.forEach(function(b){b.disabled=true});
+ try{
+  var res=await fetch(API_BASE+'/api/orders/deposit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({},info,{chatId:whoAmI(),items:cart.map(function(i){return{id:i.id,qty:i.qty,name:i.name}})}))});
+  var j=await res.json().catch(function(){return{}});
+  if(!res.ok||!j.ok)throw new Error(j.error||'Could not start your order. Please try again.');
+  try{var lo=JSON.parse(localStorage.getItem('lmd_orders')||'[]');lo.unshift({ref:j.order.ref,id:j.order.ref,name:info.name,phone:info.phone,status:'pending',created_at:new Date().toISOString()});localStorage.setItem('lmd_orders',JSON.stringify(lo.slice(0,50)));}catch(e){}
+  saveCart([]);renderCart();closeCheckoutModal();closeAllPanels();
+  var u=cpUser();if(!u.phone){try{localStorage.setItem('lmd_chat_phone',info.phone)}catch(e){}}
+  openChatPage();
+ }catch(e){alert(e.message||'Could not start your order.');}
+ finally{btns.forEach(function(b){b.disabled=false})}
+};
+})();
+</script>
+
 </body>
 </html>

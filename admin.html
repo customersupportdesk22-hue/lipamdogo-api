@@ -772,11 +772,11 @@
         <h3 style="font-size:14px;font-weight:800;margin-bottom:12px;">📞 Site Contact Info</h3>
         <div class="form-field">
           <label>WhatsApp / Sales Number</label>
-          <input type="tel" id="siteWhatsApp" placeholder="0782-628-540">
+          <input type="tel" id="siteWhatsApp" placeholder="0769-798-473">
         </div>
         <div class="form-field">
           <label>Office Number</label>
-          <input type="tel" id="siteOffice" placeholder="0709-221-544">
+          <input type="tel" id="siteOffice" placeholder="0769-798-473">
         </div>
         <div class="form-field">
           <label>Email</label>
@@ -978,12 +978,17 @@
   <button type="button" class="btn-sm edit" style="width:100%;margin-top:6px;padding:10px;" onclick="document.getElementById('pfImgUpload').click()">
     📷 Upload from Phone (Cloudinary)
   </button>
+  <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin-top:8px;font-weight:600"><input type="checkbox" id="studioOn" checked style="width:auto;margin:0"> Studio finish: square, white background, product centred, auto-brightness</label>
+  <div id="pfImgPrev" style="margin-top:8px"></div>
+  <button type="button" class="btn-sm" style="width:100%;margin-top:6px;padding:10px;background:#0d9488;color:#fff;border:0;border-radius:8px;font-weight:800" onclick="cleanBackground('pfImg')">✨ Clean background (AI, with before/after)</button>
+  <div id="cleanPreview" style="margin-top:8px"></div>
+  <div style="font-size:11.5px;color:#64748b;margin-top:6px;line-height:1.5">Tips: shoot in daylight on a white sheet, product fills about 80% of the frame, wipe the screen, keep the phone steady. Add back, side and box photos in Photo 2 and 3.</div>
 
   <div style="background:linear-gradient(135deg,#f3e8ff,#ede9fe);border:1px solid #c4b5fd;border-radius:10px;padding:12px;margin-top:10px;">
     <div style="font-size:11.5px;font-weight:800;color:#7c3aed;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:8px;">
       🎨 AI Photo Generator
     </div>
-    <input type="text" id="aiPhotoPrompt" placeholder="e.g. modern smartphone on white background" style="width:100%;padding:10px;border:1px solid #c4b5fd;border-radius:8px;font-size:13px;margin-bottom:8px;">
+    <input type="text" id="aiPhotoPrompt" placeholder="Optional - leave empty and the system writes a professional studio-photo prompt from the product name" style="width:100%;padding:10px;border:1px solid #c4b5fd;border-radius:8px;font-size:13px;margin-bottom:8px;">
     <div style="display:flex;gap:6px;">
       <button type="button" class="btn-sm" style="flex:1;padding:10px;background:#fff;color:#7c3aed;border:1px solid #c4b5fd;border-radius:8px;font-weight:800;font-size:12px;" onclick="autofillAiPrompt()">
         ✨ Auto-Fill
@@ -1393,6 +1398,7 @@ function editProduct(id) {
   document.getElementById('pfOs').value = p.os || '';
   document.getElementById('pfBadge').value = p.badge || '';
   document.getElementById('pfImg').value = p.img || '';
+  showPhotoPreview('pfImg', p.img || '');
   document.getElementById('pfImg2').value = p.img2 || '';
   document.getElementById('pfImg3').value = p.img3 || '';
   document.getElementById('pfVideoUrl').value = p.video_url || '';
@@ -1512,28 +1518,153 @@ function updateDiscountDisplay() {
   box.style.display = 'block';
 }
 
-// ==================== PHOTO UPLOAD ====================
+// ==================== PHOTO UPLOAD (studio finish) ====================
+// Square 1000x1000 on pure white, product centred and sized like big shops, light auto-brightness and sharpening.
+const STUDIO = 1000;
+const lastPhoto = {};   // field id -> processed data URL (used by "Clean background")
+
+function loadImg(src) {
+  return new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('This file is not a readable photo')); im.src = src; });
+}
+function fileToDataUrl(file) {
+  return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('Could not read the file')); r.readAsDataURL(file); });
+}
+async function studioProcess(src, opts) {
+  opts = opts || {};
+  const im = await loadImg(src), notes = [];
+  const w0 = im.naturalWidth, h0 = im.naturalHeight;
+  if (Math.min(w0, h0) < 400) throw new Error('Photo too small (' + w0 + 'x' + h0 + '). Retake it closer or with a better camera.');
+  // work copy (max 800px) for analysis
+  const k = Math.min(1, 800 / Math.max(w0, h0)), aw = Math.round(w0 * k), ah = Math.round(h0 * k);
+  const ac = document.createElement('canvas'); ac.width = aw; ac.height = ah;
+  const actx = ac.getContext('2d', { willReadFrequently: true }); actx.drawImage(im, 0, 0, aw, ah);
+  const A = actx.getImageData(0, 0, aw, ah).data;
+  // blur check: variance of a Laplacian on grey values
+  let sum = 0, sum2 = 0, n = 0;
+  const gray = i => A[i] * 0.299 + A[i + 1] * 0.587 + A[i + 2] * 0.114;
+  for (let y = 1; y < ah - 1; y += 2) for (let x = 1; x < aw - 1; x += 2) {
+    const i = (y * aw + x) * 4;
+    const l = 4 * gray(i) - gray(i - 4) - gray(i + 4) - gray(i - aw * 4) - gray(i + aw * 4);
+    sum += l; sum2 += l * l; n++;
+  }
+  const lapVar = sum2 / n - (sum / n) * (sum / n);
+  if (lapVar < 25) notes.push('looks blurry - retake for best results');
+  // find the product: pixels that differ from the border colour
+  let cx = w0 / 2, cy = h0 / 2, bw = w0, bh = h0, cropped = false, bgMean = null;
+  if (!opts.noCrop) {
+    const edge = [], t = Math.max(2, Math.round(Math.min(aw, ah) * 0.02));
+    for (let y = 0; y < ah; y += 3) for (let x = 0; x < aw; x += 3) if (x < t || y < t || x >= aw - t || y >= ah - t) { const i = (y * aw + x) * 4; edge.push([A[i], A[i + 1], A[i + 2]]); }
+    const mean = [0, 1, 2].map(c => edge.reduce((s, p) => s + p[c], 0) / edge.length);
+    const dev = Math.sqrt(edge.reduce((s, p) => s + (p[0] - mean[0]) ** 2 + (p[1] - mean[1]) ** 2 + (p[2] - mean[2]) ** 2, 0) / edge.length / 3);
+    if (dev < 28) { // plain background: safe to find the product
+      const rows = new Uint32Array(ah), cols = new Uint32Array(aw);
+      for (let y = 0; y < ah; y++) for (let x = 0; x < aw; x++) {
+        const i = (y * aw + x) * 4;
+        if (Math.abs(A[i] - mean[0]) + Math.abs(A[i + 1] - mean[1]) + Math.abs(A[i + 2] - mean[2]) > 60) { rows[y]++; cols[x]++; }
+      }
+      const rmin = Math.max(2, aw * 0.004), cmin = Math.max(2, ah * 0.004);
+      let y0 = rows.findIndex(v => v > rmin), y1 = ah - 1 - [...rows].reverse().findIndex(v => v > rmin);
+      let x0 = cols.findIndex(v => v > cmin), x1 = aw - 1 - [...cols].reverse().findIndex(v => v > cmin);
+      if (y0 >= 0 && x0 >= 0 && y1 > y0 && x1 > x0) {
+        const frac = ((x1 - x0) * (y1 - y0)) / (aw * ah);
+        if (frac > 0.004 && frac < 0.94) { bgMean = mean; bw = (x1 - x0 + 1) / k; bh = (y1 - y0 + 1) / k; cx = (x0 + x1 + 1) / 2 / k; cy = (y0 + y1 + 1) / 2 / k; cropped = true; }
+      }
+    }
+  }
+  // draw on white square: product ~84% of the frame (or whole photo if it could not be isolated)
+  const out = document.createElement('canvas'); out.width = out.height = STUDIO;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, STUDIO, STUDIO);
+  const scale = cropped ? (STUDIO * 0.84) / Math.max(bw, bh) : (STUDIO * 0.96) / Math.max(w0, h0);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(im, STUDIO / 2 - cx * scale, STUDIO / 2 - cy * scale, w0 * scale, h0 * scale);
+  // plain background: turn the old wall/table colour into pure white (soft edge so the product outline stays natural)
+  const D = ctx.getImageData(0, 0, STUDIO, STUDIO), d = D.data;
+  if (bgMean) for (let i = 0; i < d.length; i += 4) {
+    const dist = Math.abs(d[i] - bgMean[0]) + Math.abs(d[i + 1] - bgMean[1]) + Math.abs(d[i + 2] - bgMean[2]);
+    if (dist < 66) { const t = dist < 24 ? 0 : (dist - 24) / 42; d[i] += (255 - d[i]) * (1 - t); d[i + 1] += (255 - d[i + 1]) * (1 - t); d[i + 2] += (255 - d[i + 2]) * (1 - t); }
+  }
+  // gentle levels on non-white pixels
+  const hist = new Uint32Array(256); let cnt = 0, lum = 0;
+  for (let i = 0; i < d.length; i += 4) { const l = Math.round(d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114); if (l < 246) { hist[l]++; cnt++; lum += l; } }
+  if (cnt > 5000) {
+    let acc = 0, lo = 0, hi = 255; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= cnt * 0.01) { lo = v; break; } }
+    acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= cnt * 0.01) { hi = v; break; } }
+    const mean = lum / cnt, range = Math.max(60, hi - lo), lut = new Uint8ClampedArray(256), gamma = mean < 95 ? 0.82 : mean < 120 ? 0.92 : 1;
+    for (let v = 0; v < 256; v++) { const st = (v - lo) / range, mix = 0.6 * st + 0.4 * (v / 255); lut[v] = 255 * Math.pow(Math.min(1, Math.max(0, mix)), gamma); }
+    for (let i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
+    if (mean < 95) notes.push('brightened');
+  }
+  // light unsharp mask
+  const src2 = new Uint8ClampedArray(d), amt = 0.5, W = STUDIO;
+  for (let y = 1; y < W - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = (y * W + x) * 4;
+    for (let c = 0; c < 3; c++) {
+      const blur = (src2[i + c - 4] + src2[i + c + 4] + src2[i + c - W * 4] + src2[i + c + W * 4] + src2[i + c] * 4) / 8;
+      d[i + c] = src2[i + c] + (src2[i + c] - blur) * amt;
+    }
+  }
+  ctx.putImageData(D, 0, 0);
+  notes.unshift(cropped ? 'centred on white' : 'fitted on white (busy background - try "Clean background")');
+  return { dataUrl: out.toDataURL('image/jpeg', 0.88), notes };
+}
+
 async function uploadPhoto(fileInput, targetFieldId) {
   const file = fileInput.files[0];
+  fileInput.value = '';
   if (!file) return;
+  const studio = !document.getElementById('studioOn') || document.getElementById('studioOn').checked;
+  toast(studio ? '🖼 Preparing studio photo...' : '📷 Uploading photo...');
+  try {
+    let dataUrl = await fileToDataUrl(file), notes = [];
+    if (studio) { const r = await studioProcess(dataUrl); dataUrl = r.dataUrl; notes = r.notes; }
+    const res = await api('/api/upload-photo', { method: 'POST', body: JSON.stringify({ image: dataUrl }) });
+    document.getElementById(targetFieldId).value = res.url;
+    lastPhoto[targetFieldId] = dataUrl;
+    showPhotoPreview(targetFieldId, res.url);
+    const warn = notes.some(n => /blurry/.test(n));
+    toast((warn ? '⚠️ ' : '✅ ') + 'Photo uploaded' + (notes.length ? ' - ' + notes.join(', ') : ''), warn);
+  } catch (err) { toast('Upload failed: ' + err.message, true); }
+}
+function showPhotoPreview(fieldId, url) {
+  const el = document.getElementById(fieldId + 'Prev');
+  if (el) el.innerHTML = url ? '<img src="' + url + '" style="width:120px;height:120px;object-fit:contain;border:1px solid #ddd;border-radius:8px;background:#fff">' : '';
+}
 
-  toast('📷 Uploading photo...');
-
-  const reader = new FileReader();
-  reader.onload = async function(e) {
-    try {
-      const res = await api('/api/upload-photo', {
-        method: 'POST',
-        body: JSON.stringify({ image: e.target.result })
-      });
-      document.getElementById(targetFieldId).value = res.url;
-      toast('✅ Photo uploaded (' + res.cloud + ')');
-    } catch (err) {
-      toast('Upload failed: ' + err.message, true);
+// ---- AI background clean-up with before / after ----
+let cleanState = null;
+async function cleanBackground(fieldId) {
+  const box = document.getElementById('cleanPreview');
+  try {
+    let src = lastPhoto[fieldId];
+    if (!src) {
+      const url = document.getElementById(fieldId).value.trim();
+      if (!url) { toast('Upload the photo first', true); return; }
+      const blob = await (await fetch(url)).blob();
+      src = await fileToDataUrl(blob);
     }
-    fileInput.value = '';
-  };
-  reader.readAsDataURL(file);
+    box.innerHTML = '<div style="text-align:center;padding:16px"><div class="spinner" style="border-top-color:#0d9488"></div><div style="font-size:12px;color:#0f766e;font-weight:700;margin-top:8px">Cleaning the background (up to 60 seconds)...</div></div>';
+    const r = await api('/api/admin/clean-background', { method: 'POST', body: JSON.stringify({ image: src }) });
+    cleanState = { fieldId, before: src, after: r.image };
+    box.innerHTML = '<div style="display:flex;gap:8px"><div style="flex:1;text-align:center;font-size:11px;font-weight:700">Original<img src="' + src + '" style="width:100%;border-radius:8px;border:1px solid #ddd;background:#fff"></div><div style="flex:1;text-align:center;font-size:11px;font-weight:700">Cleaned<img src="' + r.image + '" style="width:100%;border-radius:8px;border:1px solid #0d9488;background:#fff"></div></div>' +
+      '<div style="font-size:11.5px;color:#475569;margin:8px 0">Check that the logo, buttons, camera and screen look exactly like the real product. If anything changed, keep the original.</div>' +
+      '<button type="button" style="width:100%;padding:10px;background:#0d9488;color:#fff;border:0;border-radius:8px;font-weight:800;margin-bottom:6px" onclick="useCleaned()">✅ Use cleaned photo</button>' +
+      '<button type="button" style="width:100%;padding:9px;background:#fff;color:#334155;border:1px solid #cbd5e1;border-radius:8px;font-weight:700" onclick="document.getElementById(\'cleanPreview\').innerHTML=\'\'">Keep original</button>';
+  } catch (e) { box.innerHTML = '<div style="padding:10px;background:#fee2e2;color:#b91c1c;border-radius:8px;font-size:12.5px">⚠️ ' + e.message + '</div>'; }
+}
+async function useCleaned() {
+  if (!cleanState) return;
+  try {
+    toast('📷 Saving cleaned photo...');
+    const r = await studioProcess(cleanState.after, { noCrop: false });
+    const res = await api('/api/upload-photo', { method: 'POST', body: JSON.stringify({ image: r.dataUrl }) });
+    document.getElementById(cleanState.fieldId).value = res.url;
+    lastPhoto[cleanState.fieldId] = r.dataUrl;
+    showPhotoPreview(cleanState.fieldId, res.url);
+    document.getElementById('cleanPreview').innerHTML = '';
+    cleanState = null;
+    toast('✅ Cleaned photo set as the image');
+  } catch (e) { toast('Failed: ' + e.message, true); }
 }
 
 // ==================== VIDEO UPLOAD ====================
@@ -2109,11 +2240,14 @@ async function aiGenerateDescription() {
       body: JSON.stringify({
         name: name,
         brand: document.getElementById('pfBrand').value,
-        specs: specs
+        specs: specs,
+        price: (document.getElementById('pfPrice') || {}).value || '',
+        deposit: (document.getElementById('pfDeposit') || {}).value || ''
       })
     });
     document.getElementById('pfDescription').value = r.description || '';
-    toast('✅ Description generated (' + (r.source || 'AI') + ')');
+    if (r.warning) toast('⚠️ ' + r.warning, true);
+    else toast('✅ Professional description written');
   } catch (e) {
     toast('Failed: ' + e.message, true);
   }
@@ -2122,10 +2256,18 @@ async function aiGenerateDescription() {
 // Store the generated image globally so we don't pass huge Base64 strings through HTML
 let currentAiImage = null; 
 
+function autofillAiPrompt() {
+  const n = (document.getElementById('pfName').value || '').trim();
+  const b = (document.getElementById('pfBrand').value || '').trim();
+  if (!n) { toast('Enter the product name first', true); return; }
+  document.getElementById('aiPhotoPrompt').value = 'Professional e-commerce product photograph of a ' + [b, n].filter(Boolean).join(' ') + '. Single product centred, front three-quarter view, clean pure white seamless studio background, soft diffused studio lighting with a gentle shadow, sharp focus, high resolution, no people, no hands, no text, no watermark.';
+}
+
 async function generateAiPhoto() {
   const prompt = document.getElementById('aiPhotoPrompt').value.trim();
-  if (!prompt) {
-    toast('Enter or auto-fill a prompt first', true);
+  const pName = (document.getElementById('pfName').value || '').trim();
+  if (!prompt && !pName) {
+    toast('Enter the product name first (a prompt is optional)', true);
     return;
   }
 
@@ -2133,7 +2275,7 @@ async function generateAiPhoto() {
   preview.innerHTML = `
     <div style="text-align:center;padding:20px;background:#fff;border-radius:10px;border:1px solid #c4b5fd;">
       <div class="spinner" style="border-top-color:#8b5cf6;"></div>
-      <div style="font-size:12px;color:#7c3aed;font-weight:700;margin-top:8px;">🎨 Generating image via Cloudflare (30-60 seconds)...</div>
+      <div style="font-size:12px;color:#7c3aed;font-weight:700;margin-top:8px;">🎨 Creating a professional studio photo (up to 60 seconds)...</div>
     </div>
   `;
 
@@ -2141,7 +2283,7 @@ async function generateAiPhoto() {
     // Call YOUR backend instead of Pollinations.ai
     const response = await api('/api/admin/generate-image', {
       method: 'POST',
-      body: JSON.stringify({ prompt: prompt })
+      body: JSON.stringify({ prompt: prompt, name: pName, brand: (document.getElementById('pfBrand').value || '').trim() })
     });
 
     if (response.image) {
@@ -2225,8 +2367,8 @@ function loadSiteContact() {
   const wa = document.getElementById('siteWhatsApp');
   const of = document.getElementById('siteOffice');
   const em = document.getElementById('siteEmail');
-  if (wa) wa.value = c.whatsapp || '0782-628-540';
-  if (of) of.value = c.office || '0709-221-544';
+  if (wa) wa.value = c.whatsapp || '0769-798-473';
+  if (of) of.value = c.office || '0769-798-473';
   if (em) em.value = c.email || 'info@lipamdogomdogo.com';
 }
 
