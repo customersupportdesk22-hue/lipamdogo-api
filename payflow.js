@@ -93,6 +93,7 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS manual_req JSONB;
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_claimed BOOLEAN DEFAULT false;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS plan TEXT DEFAULT '';
       CREATE INDEX IF NOT EXISTS orders_chat_idx ON orders (chat_id);
       CREATE TABLE IF NOT EXISTS hashpay_tx (id TEXT PRIMARY KEY, provider_ref TEXT, order_ref TEXT, account_id TEXT, amount NUMERIC, msisdn TEXT, received_at TIMESTAMPTZ DEFAULT NOW());
     `);
@@ -152,17 +153,30 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
     return r.rows[0] || null;
   }
   const orderSummary = o => parseItems(o).map(i => i.name + (Number(i.qty) > 1 ? ' x' + i.qty : '')).join(', ');
-  const orderCard = (o, state) => ({
+  // Balance plan: the daily amount follows the product's own "daily" setting (same rule as the shop page), weekly = 7 days, monthly = 30 days.
+  const PLANS = ['daily', 'weekly', 'monthly'];
+  function planAmounts(o) {
+    const balance = Math.max(0, (Number(o.total_value) || 0) - depositOf(o));
+    let daily = 0;
+    parseItems(o).forEach(i => {
+      const q = Number(i.qty) || 1, price = Number(i.price) || 0, dep = Number(i.deposit) > 0 ? Number(i.deposit) : Math.round(price * 0.4), b = Math.max(0, price - dep), dd = Number(i.daily) || 0;
+      daily += (dd > 0 ? Math.min(b, dd) : Math.min(b, Math.max(55, Math.ceil(b / 180)))) * q;
+    });
+    daily = balance ? Math.min(balance, daily || Math.max(55, Math.ceil(balance / 180))) : 0;
+    return { balance, daily, weekly: Math.min(balance, daily * 7), monthly: Math.min(balance, daily * 30) };
+  }
+  const orderCard = (o, state) => Object.assign({
     ref: o.ref, items: parseItems(o).map(i => ({ name: i.name, qty: i.qty, price: i.price })),
     total: Number(o.total_value) || 0, deposit: depositOf(o), balance: Math.max(0, (Number(o.total_value) || 0) - depositOf(o)),
-    name: o.customer_name, phone: localPhone(o.customer_phone) || o.customer_phone, location: o.full_location, status: state || 'awaiting', at: o.created_at ? new Date(o.created_at).getTime() : Date.now()
-  });
+    name: o.customer_name, phone: localPhone(o.customer_phone) || o.customer_phone, location: o.full_location, status: state || 'awaiting', at: o.created_at ? new Date(o.created_at).getTime() : Date.now(),
+    plan: PLANS.includes(o.plan) ? o.plan : ''
+  }, planAmounts(o));
 
   // Prices always come from the database (a customer cannot lower them), with the running flash sale applied like the shop page does.
   async function priceItems(rawItems) {
     const ids = [...new Set((rawItems || []).map(i => parseInt(i && i.id)).filter(n => n > 0))];
     if (!ids.length) throw new Error('Your cart is empty.');
-    const pr = await pool.query('SELECT id, name, brand, price, deposit, img, sold_out FROM products WHERE id = ANY($1::int[])', [ids]);
+    const pr = await pool.query('SELECT * FROM products WHERE id = ANY($1::int[])', [ids]);
     const byId = {}; pr.rows.forEach(p => { byId[p.id] = p; });
     let flash = null;
     try { flash = (await pool.query('SELECT percent, product_ids FROM flash_sales WHERE ends_at > NOW() ORDER BY id DESC LIMIT 1')).rows[0] || null; } catch (e) { /* no flash sale table */ }
@@ -175,7 +189,7 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
       if (flash && (flash.product_ids || []).map(Number).includes(Number(p.id))) price = Math.round(price * (100 - Number(flash.percent)) / 100);
       const d = Number(p.deposit) || 0;
       const dep = d > 0 && d < price ? d : Math.round(price * 0.4);
-      items.push({ id: p.id, name: p.name, brand: p.brand, img: p.img, price, deposit: dep, qty });
+      items.push({ id: p.id, name: p.name, brand: p.brand, img: p.img, price, deposit: dep, daily: Number(p.daily) || 0, qty });
       total += price * qty; deposit += dep * qty;
     }
     return { items, total, deposit };
@@ -211,7 +225,7 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
     else await status(chatId, 'Your order has been received. Our team will send the deposit payment details here shortly.');
     const how = mode === 'stk_auto' ? 'HashBack card sent' : mode === 'stk' ? 'PayBuddy card sent (manual STK)' : mode === 'automatic' ? 'Paybill/Till details sent' : 'send the payment details by hand';
     await tg('💳 ' + (via === 'ai' ? 'AI ORDER' : 'NEW ORDER') + ' - awaiting deposit\n' + order.customer_name + ' (' + order.customer_phone + ')\nRef: ' + order.ref + '\n' + orderSummary(order) +
-      '\nDeposit: ' + kes(depositOf(order)) + ' of ' + kes(order.total_value) + '\nDelivery: ' + order.full_location + '\nPayment: ' + how + (dutyOn ? ' (ON DUTY)' : '') + link());
+      '\nDeposit: ' + kes(depositOf(order)) + ' of ' + kes(order.total_value) + '\nBalance plan: not chosen yet\nDelivery: ' + order.full_location + '\nPayment: ' + how + (dutyOn ? ' (ON DUTY)' : '') + link());
   }
 
   // ---------------- payment cards ----------------
@@ -348,7 +362,7 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
       const card = orderCard(o, 'paid');
       await postMsg(chatId, { type: 'receipt', text: 'Deposit received', name: o.customer_name, phone: o.customer_phone, data: Object.assign({}, card, { receipt: receipt || '', paid: amountPaid || depositOf(o) }) });
     }
-    await tg('✅ DEPOSIT PAID (' + how + ')\n' + o.customer_name + ' (' + o.customer_phone + ')\nOrder: ' + o.ref + '\n' + orderSummary(o) + '\nDeposit: ' + kes(amountPaid || depositOf(o)) + (receipt ? '\nReceipt: ' + receipt : '') + '\nDelivery: ' + o.full_location + '\n\nNext: complete the KYC check and arrange delivery.' + link());
+    await tg('✅ DEPOSIT PAID (' + how + ')\n' + o.customer_name + ' (' + o.customer_phone + ')\nOrder: ' + o.ref + '\n' + orderSummary(o) + '\nDeposit: ' + kes(amountPaid || depositOf(o)) + (o.plan ? '\nBalance plan: ' + kes(planAmounts(o)[o.plan]) + ' ' + o.plan : '\nBalance plan: not chosen yet') + (receipt ? '\nReceipt: ' + receipt : '') + '\nDelivery: ' + o.full_location + '\n\nNext: complete the KYC check and arrange delivery.' + link());
     return true;
   }
 
@@ -455,6 +469,21 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
         return res.json({ ok: started, message: started ? 'M-Pesa prompt requested. Check your phone.' : 'We could not send the prompt. Please try again.' });
       } catch (e) { fail(res, e); }
     });
+    // customer chooses how they will pay the balance: daily, weekly or monthly
+    app.post('/api/chat/plan', async (req, res) => {
+      try {
+        const { chatId, ref, plan } = req.body || {};
+        if (!PLANS.includes(plan)) return res.status(400).json({ error: 'Choose daily, weekly or monthly.' });
+        const order = await getOrder(ref);
+        if (!order || order.chat_id !== String(chatId || '') || order.status === 'cancelled') return res.status(404).json({ error: 'Order not found.' });
+        await pool.query('UPDATE orders SET plan=$2 WHERE ref=$1', [order.ref, plan]);
+        await patchCard(order.chat_id, 'order', order.ref, { plan });
+        await patchCard(order.chat_id, 'receipt', order.ref, { plan });
+        const a = planAmounts(order);
+        await tg('🗓 BALANCE PLAN CHOSEN\n' + order.customer_name + ' (' + order.customer_phone + ')\nOrder: ' + order.ref + '\nWill pay ' + kes(a[plan]) + ' ' + plan + '\nBalance: ' + kes(a.balance) + link());
+        res.json({ ok: true, plan });
+      } catch (e) { fail(res, e); }
+    });
     // customer says they paid (Paybill/Till details)
     app.post('/api/chat/paid', async (req, res) => {
       try {
@@ -512,7 +541,7 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
         if (!need(req, res)) return;
         const r = await pool.query('SELECT * FROM orders WHERE chat_id=$1 ORDER BY id DESC LIMIT 10', [req.params.id]);
         const meta = await getMeta(req.params.id);
-        res.json({ orders: r.rows.map(o => ({ ref: o.ref, items: orderSummary(o), total: Number(o.total_value) || 0, deposit: depositOf(o), paid: o.payment_status === 'paid', claimed: !!o.paid_claimed, manual: o.manual_req || null, status: o.status, name: o.customer_name, phone: o.customer_phone, location: o.full_location })),
+        res.json({ orders: r.rows.map(o => ({ ref: o.ref, items: orderSummary(o), total: Number(o.total_value) || 0, deposit: depositOf(o), paid: o.payment_status === 'paid', claimed: !!o.paid_claimed, manual: o.manual_req || null, status: o.status, name: o.customer_name, phone: o.customer_phone, location: o.full_location, plan: o.plan || '' })),
           payOverride: meta.pay_override, duty: dutyOn, mode: await getEffectiveMode(req.params.id) });
       } catch (e) { fail(res, e); }
     });

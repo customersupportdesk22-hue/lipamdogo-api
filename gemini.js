@@ -1,6 +1,8 @@
 'use strict';
 // Shared Gemini helper: retries temporary overloads / timeouts / network drops, then falls back to the lighter model.
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+// "-latest" names always point at a current model, so they do not get switched off for new accounts like gemini-2.5-flash was.
+// Override with GEMINI_MODEL in Render if you want a specific model.
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-flash-latest';
 const FALLBACK_MODEL = 'gemini-flash-lite-latest';
 
 async function once(model, body) {
@@ -26,13 +28,15 @@ async function once(model, body) {
 async function withRetry(model, body) {
   const first = String(model || DEFAULT_MODEL).replace(/^models\//, '');
   const order = [first, first, FALLBACK_MODEL].filter((m, i) => !(i === 2 && m === first));
+  const gone = e => /Gemini 404\b|no longer available|not found|not supported/i.test(String(e && e.message || e)); // retired model: go straight to the fallback
   let lastErr;
   for (let i = 0; i < order.length; i++) {
     try { return await once(order[i], body); }
     catch (e) {
       lastErr = e;
       const temporary = /Gemini (429|500|502|503|504)\b|timed out|fetch failed|network|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up/i.test(String(e && e.message || e));
-      if (!temporary || i === order.length - 1) throw e; // permanent errors (bad key, bad model) are not retried
+      if (gone(e) && i < order.length - 1) { const nx = order.findIndex((m, j) => j > i && m !== order[i]); if (nx > -1) { i = nx - 1; continue; } }
+      if (!temporary || i === order.length - 1) throw e; // permanent errors (bad key) are not retried
       await new Promise(r => setTimeout(r, Math.min(4000, 1500 * (2 ** i))));
     }
   }

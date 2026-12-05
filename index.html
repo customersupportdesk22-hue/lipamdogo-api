@@ -5381,6 +5381,15 @@ async function likeProduct(id){try{await fetch(API_BASE+'/api/products/'+id+'/li
 #chatPage .rc-deliv small{display:block;color:#78909c;font-size:10.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;opacity:1;margin:0}
 .rc-deliv b{color:#0f2a4a;font-size:14px}
 .rc-call{display:flex;gap:8px;margin-top:8px;padding:10px 12px;border-radius:10px;background:#fff8e1;border:1px solid #ffe082;color:#6d4c00;font-size:12.5px;line-height:1.4}
+.rc-help{margin-top:8px;font-size:11.5px;line-height:1.4;color:#78909c}
+.rc-plan{margin-top:12px;padding:12px;border-radius:12px;background:#f6f1ff;border:1px solid #d1c4e9}
+.rc-ph{font-weight:800;color:#4527a0;font-size:14px;margin-bottom:8px}
+.rc-po{display:flex;gap:8px}
+.rc-pb{flex:1;border:1.5px solid #d1c4e9;background:#fff;border-radius:10px;padding:8px 4px;text-align:center;color:#37474f}
+#chatPage .rc-pb small{opacity:1;margin:0 0 2px;font-size:11px;font-weight:700;color:#7e57c2}
+.rc-pb b{display:block;font-size:13px;color:#0f2a4a}
+.rc-pb.on{background:#5e35b1;border-color:#5e35b1}.rc-pb.on b,#chatPage .rc-pb.on small{color:#fff}
+.rc-pl{margin-top:8px;font-size:12.5px;color:#4527a0;line-height:1.4}
 .rc-qr{display:flex;align-items:center;gap:12px;margin-top:12px;padding-top:12px;border-top:1px dashed #cfd8dc}
 .rc-qr svg{flex:none;border:1px solid #e3e8ef;border-radius:8px}
 .rc-qr b{display:block;color:#0f2a4a;font-size:13px}.rc-qr span{font-size:11.5px;color:#78909c;word-break:break-all}
@@ -5477,6 +5486,12 @@ function isPending(d){return d.hpState==='pending'&&(d.provider==='paybuddy'||Da
 function payState(m){var d=m.data||{};
  if(m.type==='hashpay')return d.hpState==='paid'?'ok':isPending(d)?'wait':'idle';
  if(m.type==='payment')return d.state==='paid'?'ok':d.state==='claimed'?'wait':'idle';return '';}
+function planHtml(d){
+ if(!d.balance)return '';
+ var L={daily:['Daily','day'],weekly:['Weekly','week'],monthly:['Monthly','month']},ks=['daily','weekly','monthly'];
+ var btns=ks.map(function(k){return '<button class="rc-pb'+(d.plan===k?' on':'')+'" data-role="plan" data-plan="'+k+'"><small>'+L[k][0]+'</small><b>'+K(d[k])+'</b></button>'}).join('');
+ var line=d.plan&&d[d.plan]?'You will pay <b>'+K(d[d.plan])+'</b> every '+L[d.plan][1]+' until the balance of <b>'+K(d.balance)+'</b> is cleared (about '+Math.ceil(d.balance/d[d.plan])+' payments).':'Tap one to choose. You will pay that amount each day, week or month until the balance is cleared.';
+ return '<div class="rc-plan"><div class="rc-ph">How will you pay the balance?</div><div class="rc-po">'+btns+'</div><div class="rc-pl">'+line+'</div></div>';}
 function deliveryHtml(d){
  return (d.location?'<div class="rc-deliv"><span class="rc-truck">🚚</span><div><small>Delivery to</small><b>'+X(d.location)+'</b></div></div>':'')+
   '<div class="rc-call"><span>📞</span><div>Please be available and ready to receive our call when your package arrives.</div></div>';}
@@ -5487,11 +5502,12 @@ function cardHtml(m){
  if(m.type==='order'){
   var paid=d.status==='paid',rows=(d.items||[]).map(function(i){return '<div class="rc-item"><span>'+X(i.name)+(i.qty>1?' <em>× '+i.qty+'</em>':'')+'</span><b>'+K(i.price*i.qty)+'</b></div>'}).join('');
   return '<div class="rc-top"><div><div class="rc-brand">LIPA MDOGO MDOGO</div><div class="rc-title">Order Receipt</div></div><span class="rc-pill '+(paid?'ok':'due')+'">'+(paid?'DEPOSIT PAID':'AWAITING DEPOSIT')+'</span></div>'+
-   '<div class="rc-body"><div class="rc-meta"><span>Receipt no.</span><b>'+X(d.ref)+'</b></div><div class="rc-meta"><span>Date</span><b>'+fdate(d.at||m.ts)+'</b></div>'+(d.name?'<div class="rc-meta"><span>Customer</span><b>'+X(d.name)+(d.phone?' · '+X(d.phone):'')+'</b></div>':'')+
+   '<div class="rc-body"><div class="rc-meta"><span>Receipt no.</span><b>'+X(d.ref)+'</b></div><div class="rc-meta"><span>Date</span><b>'+fdate(d.at||m.ts)+'</b></div>'+(d.name?'<div class="rc-meta"><span>Customer</span><b>'+X(d.name)+'</b></div>':'')+(d.phone?'<div class="rc-meta"><span>Phone</span><b>'+X(d.phone)+'</b></div>':'')+
    '<div class="rc-sep"></div>'+rows+'<div class="rc-sep"></div>'+
-   '<div class="rc-line"><span>Order total</span><b>'+K(d.total)+'</b></div><div class="rc-line"><span>Balance in installments</span><b>'+K(d.balance)+'</b></div>'+
+   '<div class="rc-line"><span>Cash price <em>(full amount)</em></span><b>'+K(d.total)+'</b></div><div class="rc-line"><span>Balance remaining</span><b>'+K(d.balance)+'</b></div>'+
    '<div class="rc-due"><span>'+(paid?'Deposit paid':'Deposit to pay now')+'</span><b>'+K(d.deposit)+'</b></div>'+
-   deliveryHtml(d)+qrHtml(d)+'</div>';}
+   '<div class="rc-help">Cash price is what the item costs if paid in full. You pay the deposit now; the balance remaining (cash price minus deposit) is paid in small payments.</div>'+
+   planHtml(d)+deliveryHtml(d)+qrHtml(d)+'</div>';}
  if(m.type==='hashpay'){
   var st=payState(m),pb=d.provider==='paybuddy';
   var top='<div class="pc-top"><span>Pay deposit</span><i>'+(st==='ok'?'PAID':st==='wait'?'WAITING':'M-PESA')+'</i></div>';
@@ -5510,7 +5526,7 @@ function cardHtml(m){
    (d.showPaymentNotice?'<div class="pc-note">Open M-Pesa, choose Lipa na M-Pesa, enter the details above, then tap "I have paid".</div>':'')+'</div>';}
  if(m.type==='receipt')return '<div class="rc-top"><div><div class="rc-brand">LIPA MDOGO MDOGO</div><div class="rc-title">Payment Receipt</div></div><span class="rc-pill ok">PAID</span></div>'+
   '<div class="rc-body"><div class="rc-meta"><span>Order no.</span><b>'+X(d.ref)+'</b></div><div class="rc-meta"><span>Date</span><b>'+fdate(m.ts)+'</b></div>'+(d.receipt?'<div class="rc-meta"><span>M-Pesa code</span><b>'+X(d.receipt)+'</b></div>':'')+
-  '<div class="rc-sep"></div><div class="rc-line"><span>Balance in installments</span><b>'+K(d.balance)+'</b></div><div class="rc-due ok"><span>Deposit received</span><b>'+K(d.paid||d.deposit)+'</b></div>'+
+  '<div class="rc-sep"></div><div class="rc-line"><span>Cash price <em>(full amount)</em></span><b>'+K(d.total)+'</b></div><div class="rc-line"><span>Balance remaining</span><b>'+K(d.balance)+'</b></div>'+(d.plan&&d[d.plan]?'<div class="rc-line"><span>Balance plan</span><b>'+K(d[d.plan])+' '+d.plan+'</b></div>':'')+'<div class="rc-due ok"><span>Deposit received</span><b>'+K(d.paid||d.deposit)+'</b></div>'+
   '<div class="rc-foot">Next: a quick KYC check, then we arrange delivery.</div>'+deliveryHtml(d)+qrHtml(d)+'</div>';
  if(m.type==='locreq'){
   if(d.declined)return '<div class="lc-h">📍 Location request</div><div class="pc-note">You chose not to share your location. You can still type your landmark in the chat.</div>';
@@ -5615,6 +5631,11 @@ document.addEventListener('click',async function(e){
   var bub=t.closest('.m'),mid=bub&&bub.dataset.mid;if(!mid||isNaN(mid))return;
   if(role==='del'){bub.remove();post('/api/chat/message/'+mid+'/delete',{chatId:CP.id}).catch(function(){});}
   else{var j=await post('/api/chat/message/'+mid+'/like',{chatId:CP.id});if(j&&typeof j.liked==='boolean'){var lk=bub.querySelector('.lk');if(j.liked&&!lk){lk=document.createElement('span');lk.className='lk';lk.textContent='♥';bub.insertBefore(lk,bub.querySelector('small'));}else if(!j.liked&&lk)lk.remove();t.closest('[data-role]').textContent=j.liked?'♥ Liked':'♡ Like';}}
+  return;}
+ if(role==='plan'){
+  var pb=t.closest('[data-role=plan]'),pc=pb.closest('.m.card'),pid=Object.keys(CP.cards).filter(function(k){return CP.cards[k].el===pc})[0];if(!pid)return;
+  var pm=CP.cards[pid].m,pk=pb.getAttribute('data-plan'),prev=pm.data.plan;pm.data=Object.assign({},pm.data,{plan:pk});forceRefresh(pm);
+  post('/api/chat/plan',{chatId:CP.id,ref:pm.data.ref,plan:pk}).then(function(j){if(!j.ok){pm.data=Object.assign({},pm.data,{plan:prev});forceRefresh(pm);sysMsg(j.error||'Could not save your choice. Please try again.');}}).catch(function(){pm.data=Object.assign({},pm.data,{plan:prev});forceRefresh(pm);sysMsg('No connection. Please try again.');});
   return;}
  if(role==='locshare'){locShare(t.closest('[data-role]'));return;}
  if(role==='locstop'){locStop(true);return;}
