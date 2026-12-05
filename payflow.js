@@ -84,6 +84,8 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
       ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS data JSONB;
       ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS ai BOOLEAN DEFAULT false;
       ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS upd BIGINT DEFAULT 0;
+      ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS liked BOOLEAN DEFAULT false;
+      ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS cust_del BOOLEAN DEFAULT false;
       CREATE TABLE IF NOT EXISTS chat_meta (chat_id TEXT PRIMARY KEY, pay_override TEXT DEFAULT '', human_at BIGINT DEFAULT 0);
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS chat_id TEXT DEFAULT '';
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS hp JSONB;
@@ -99,7 +101,7 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
   }
 
   // ---------------- chat helpers ----------------
-  const MSG_COLS = `id, sender AS "from", text, image_url, type, data, ai, upd, (EXTRACT(EPOCH FROM created_at)*1000)::float8 AS ts`;
+  const MSG_COLS = `id, sender AS "from", text, image_url, type, data, ai, upd, COALESCE(liked,false) AS liked, COALESCE(cust_del,false) AS cust_del, (EXTRACT(EPOCH FROM created_at)*1000)::float8 AS ts`;
   async function postMsg(chatId, m) {
     const r = await pool.query(
       `INSERT INTO chat_messages (chat_id,name,phone,sender,text,image_url,type,data,ai,upd) VALUES ($1,$2,$3,$4,$5,'',$6,$7::jsonb,$8,$9) RETURNING ${MSG_COLS}`,
@@ -550,7 +552,7 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
         const local = (o.manual_req && o.manual_req.phone) || localPhone(o.pay_phone || o.customer_phone);
         await pool.query('UPDATE orders SET manual_req=NULL WHERE ref=$1', [o.ref]);
         await patchCard(o.chat_id, 'hashpay', o.ref, { hpState: 'pending', pendingAt: Date.now() });
-        await status(o.chat_id, 'An M-Pesa prompt has been sent to ' + local + '. Please check your phone and enter your M-Pesa PIN to complete the payment.');
+        await status(o.chat_id, 'An M-Pesa prompt has been sent to ' + local + '. The prompt will show the name PAYBUDDY. Please check your phone and enter your M-Pesa PIN to complete the payment.');
         await touchHuman(o.chat_id);
         res.json({ ok: true });
       } catch (e) { fail(res, e); }

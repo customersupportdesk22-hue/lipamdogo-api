@@ -92,15 +92,41 @@ function tooMany(req, who) {
 const noteFail = (req, who) => { const k = req.ip + '|' + String(who || '').toLowerCase().slice(0, 80); (failLog.get(k) || failLog.set(k, []).get(k)).push(Date.now()); };
 setInterval(() => { const now = Date.now(); for (const [k, v] of failLog) if (!v.some(t => now - t < 900000)) failLog.delete(k); }, 600000).unref();
 
+// Telegram alerts. Failures used to be silent, so a wrong token / chat id / blocked bot looked like "no notifications".
+// Now every failure is logged and remembered, and /api/admin/telegram-test (button in the admin chat) shows the exact reason.
+const tgState = { configured: false, lastOk: 0, lastError: '', lastErrorAt: 0, sent: 0, failed: 0 };
 async function sendTelegram(message) {
-  if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID) return;
-  try {
-    await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, text: message })
-    });
-  } catch (e) { /* silent */ }
+  const token = String(process.env.TELEGRAM_BOT_TOKEN || '').trim().replace(/^["']|["']$/g, '');
+  const chat = String(process.env.TELEGRAM_CHAT_ID || '').trim().replace(/^["']|["']$/g, '');
+  tgState.configured = !!(token && chat);
+  if (!tgState.configured) {
+    tgState.lastError = 'TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not set in Render > Environment';
+    tgState.lastErrorAt = Date.now(); tgState.failed++;
+    console.error('[telegram]', tgState.lastError);
+    return false;
+  }
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST', signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chat, text: String(message).slice(0, 4000), disable_web_page_preview: true })
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.ok) { tgState.lastOk = Date.now(); tgState.sent++; return true; }
+      // Telegram answered but refused: bad token (401), bot blocked / not in chat (403), wrong chat id (400)...
+      tgState.lastError = 'Telegram refused (' + r.status + '): ' + (j.description || 'unknown reason');
+      tgState.lastErrorAt = Date.now(); tgState.failed++;
+      console.error('[telegram]', tgState.lastError);
+      return false;
+    } catch (e) {
+      tgState.lastError = 'Could not reach Telegram: ' + (e.name === 'AbortError' ? 'timed out' : e.message);
+      tgState.lastErrorAt = Date.now();
+      if (attempt === 2) { tgState.failed++; console.error('[telegram]', tgState.lastError); }
+    } finally { clearTimeout(t); }
+  }
+  return false;
 }
 
 // Rotate between Cloudinary #1 and #2
@@ -115,10 +141,32 @@ function getNextCloudinary() {
 // ==================== HEALTH ====================
 app.get('/api/admin/ai-status', (req, res) => {
   if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
-  res.json({ keySet: !!process.env.GEMINI_API_KEY, enabled: assistant.enabled(), duty: flow.isDuty(), cloudflare: !!(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN), lastOk: assistant.state.lastOk, lastError: assistant.state.lastError, lastErrorAt: assistant.state.lastErrorAt, replies: assistant.state.replies });
+  res.json({ keySet: !!process.env.GEMINI_API_KEY, enabled: assistant.enabled(), duty: flow.isDuty(), cloudflare: !!(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN), lastOk: assistant.state.lastOk, lastError: assistant.state.lastError, lastErrorAt: assistant.state.lastErrorAt, replies: assistant.state.replies, telegram: Object.assign({}, tgState, { configured: !!(String(process.env.TELEGRAM_BOT_TOKEN || '').trim() && String(process.env.TELEGRAM_CHAT_ID || '').trim()) }) });
+});
+app.post('/api/admin/telegram-test', async (req, res) => {
+  if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+  const ok = await sendTelegram('✅ Telegram test from Lipa Mdogo Mdogo admin. If you can read this, alerts are working.');
+  res.json({ ok, error: ok ? '' : tgState.lastError });
 });
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
+});
+
+// ==================== RECEIPT VERIFICATION (the QR code on the receipt opens this) ====================
+// Shows only the status, amounts and the customer's first name + initial: enough to confirm a receipt is real, nothing private.
+const escHtml = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+app.get('/verify/:ref', async (req, res) => {
+  try {
+    const ref = String(req.params.ref || '').slice(0, 40);
+    const r = /^ORD-\d{6,20}$/.test(ref) ? await pool.query('SELECT customer_name, total_value, deposit_total, payment_status, created_at FROM orders WHERE ref=$1', [ref]) : { rows: [] };
+    const o = r.rows[0], paid = o && o.payment_status === 'paid';
+    const parts = o ? String(o.customer_name || '').trim().split(/\s+/) : [], who = parts.length ? parts[0] + (parts[1] ? ' ' + parts[1][0] + '.' : '') : '';
+    const kes = n => 'KES ' + Number(n || 0).toLocaleString('en-US');
+    res.set('Cache-Control', 'no-store').type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Receipt check - Lipa Mdogo Mdogo</title>
+<style>body{font-family:system-ui,sans-serif;background:#eef2f7;margin:0;padding:24px;display:flex;justify-content:center}.c{background:#fff;max-width:380px;width:100%;border-radius:16px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,.1)}.h{background:#0d2f57;color:#fff;padding:16px}.h small{opacity:.7;letter-spacing:1.4px;font-weight:700;font-size:11px}.h div{font-size:19px;font-weight:800;margin-top:2px}.b{padding:16px}.r{display:flex;justify-content:space-between;padding:6px 0;color:#546e7a;font-size:14px}.r b{color:#0f2a4a}.s{margin-top:12px;padding:12px;border-radius:10px;font-weight:800;text-align:center}.ok{background:#e6f6ea;color:#14622b}.due{background:#fff3e0;color:#8a4b00}.no{background:#ffebee;color:#c62828}</style></head><body><div class="c"><div class="h"><small>LIPA MDOGO MDOGO</small><div>Receipt check</div></div><div class="b">${o
+      ? `<div class="r"><span>Receipt no.</span><b>${escHtml(ref)}</b></div><div class="r"><span>Customer</span><b>${escHtml(who)}</b></div><div class="r"><span>Order total</span><b>${kes(o.total_value)}</b></div><div class="r"><span>Deposit</span><b>${kes(o.deposit_total)}</b></div><div class="s ${paid ? 'ok' : 'due'}">${paid ? '✓ Deposit received' : 'Awaiting deposit'}</div>`
+      : `<div class="s no">Receipt not found</div><p style="color:#546e7a;font-size:14px">This receipt number is not in our records. Please contact us on 0769 798 473.</p>`}</div></div></body></html>`);
+  } catch (e) { res.status(500).type('text').send('Could not check this receipt right now.'); }
 });
 
 // ==================== PRODUCTS ====================
@@ -574,22 +622,83 @@ app.post('/api/chat/send', async (req, res) => {
     const { chatId, name, phone, text, image } = req.body || {};
     const msg = String(text || '').trim().slice(0, 1000), img = String(image || '');
     if (!chatId || String(chatId).length > 60 || (!msg && !img) || !okImage(img)) return res.status(400).json({ error: 'Invalid message' });
-    await pool.query('INSERT INTO chat_messages (chat_id,name,phone,sender,text,image_url,type,upd) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+    const ins = await pool.query('INSERT INTO chat_messages (chat_id,name,phone,sender,text,image_url,type,upd) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
       [String(chatId), String(name || 'Guest').slice(0, 80), String(phone || '').slice(0, 20), 'customer', msg, img, 'text', Date.now()]);
     sendTelegram(`💬 LIVE CHAT${flow.isDuty() ? ' (ON DUTY)' : ''}\n${name || 'Guest'} ${phone || ''}\n\n${msg || '📷 Photo'}${flow.link()}`);
     assistant.schedule(String(chatId));
-    res.json({ ok: true });
+    res.json({ ok: true, id: ins.rows[0].id });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // everything that is not the customer's own text: staff/AI replies, order + payment cards, status lines.
 // `updated` carries cards that changed after the client first saw them (paid, prompt sent, hidden...).
 app.get('/api/chat/messages', async (req, res) => {
   try {
-    const chatId = String(req.query.chatId || ''), after = parseInt(req.query.after) || 0, since = parseInt(req.query.since) || 0;
-    const r = await pool.query(`SELECT ${flow.MSG_COLS} FROM chat_messages WHERE chat_id=$1 AND sender<>'customer' AND id>$2 ORDER BY id LIMIT 100`, [chatId, after]);
+    const chatId = String(req.query.chatId || ''), after = parseInt(req.query.after) || 0, since = parseInt(req.query.since) || 0, own = req.query.own === '1';
+    // own=1 (first load only): also return the customer's own messages so their history survives a refresh
+    const r = await pool.query(`SELECT ${flow.MSG_COLS} FROM chat_messages WHERE chat_id=$1 AND (sender<>'customer' OR $3::boolean) AND NOT COALESCE(cust_del,false) AND id>$2 ORDER BY id LIMIT 100`, [chatId, after, own]);
     let updated = [];
-    if (since) updated = (await pool.query(`SELECT ${flow.MSG_COLS} FROM chat_messages WHERE chat_id=$1 AND sender<>'customer' AND id<=$2 AND upd>$3 AND type<>'text' ORDER BY id LIMIT 50`, [chatId, after, since])).rows;
+    if (since) updated = (await pool.query(`SELECT ${flow.MSG_COLS} FROM chat_messages WHERE chat_id=$1 AND sender<>'customer' AND NOT COALESCE(cust_del,false) AND id<=$2 AND upd>$3 AND type<>'text' ORDER BY id LIMIT 50`, [chatId, after, since])).rows;
     res.json({ messages: r.rows, updated, now: Date.now() });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---- customer: like / delete a message, clear the chat (only hides things on the customer's side; the shop keeps its records) ----
+const CUST_DELETABLE = `('text','status','location','locreq')`;
+app.post('/api/chat/message/:id/like', async (req, res) => {
+  try {
+    const r = await pool.query(`UPDATE chat_messages SET liked = NOT COALESCE(liked,false), upd=$3 WHERE id=$1 AND chat_id=$2 AND sender<>'customer' AND type='text' RETURNING liked`, [parseInt(req.params.id), String((req.body || {}).chatId || ''), Date.now()]);
+    if (!r.rows[0]) return res.status(404).json({ error: 'Message not found' });
+    res.json({ ok: true, liked: r.rows[0].liked });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/chat/message/:id/delete', async (req, res) => {
+  try {
+    const r = await pool.query(`UPDATE chat_messages SET cust_del=true WHERE id=$1 AND chat_id=$2 AND type IN ${CUST_DELETABLE}`, [parseInt(req.params.id), String((req.body || {}).chatId || '')]);
+    res.json({ ok: !!r.rowCount });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/chat/clear', async (req, res) => {
+  try {
+    const chatId = String((req.body || {}).chatId || '');
+    if (!chatId) return res.status(400).json({ error: 'Invalid chat' });
+    await pool.query(`UPDATE chat_messages SET cust_del=true WHERE chat_id=$1 AND type IN ${CUST_DELETABLE}`, [chatId]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---- customer: live location (only after the shop asks and the customer taps Share; updates until they stop or time runs out) ----
+const LOC_MAX_MS = 30 * 60 * 1000;
+const num = (v, lo, hi) => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+app.post('/api/chat/location', async (req, res) => {
+  try {
+    const { chatId, name, phone, id } = req.body || {}, lat = num(req.body && req.body.lat, -90, 90), lng = num(req.body && req.body.lng, -180, 180), acc = num(req.body && req.body.acc, 0, 100000);
+    if (!chatId || String(chatId).length > 60 || lat === null || lng === null) return res.status(400).json({ error: 'Invalid location' });
+    const now = Date.now();
+    if (id) { // update the live position
+      const r = await pool.query(`UPDATE chat_messages SET data = COALESCE(data,'{}'::jsonb) || $3::jsonb, upd=$4
+        WHERE id=$1 AND chat_id=$2 AND type='location' AND COALESCE((data->>'live')::boolean,false) AND (data->>'startedAt')::bigint > $5 RETURNING id`,
+        [parseInt(id), String(chatId), JSON.stringify({ lat, lng, acc, updatedAt: now }), now, now - LOC_MAX_MS]);
+      if (!r.rows[0]) return res.json({ ok: false, stopped: true });
+      return res.json({ ok: true, id: r.rows[0].id });
+    }
+    const ins = await pool.query(`INSERT INTO chat_messages (chat_id,name,phone,sender,text,type,data,upd) VALUES ($1,$2,$3,'customer','Shared live location','location',$4::jsonb,$5) RETURNING id`,
+      [String(chatId), String(name || 'Guest').slice(0, 80), String(phone || '').slice(0, 20), JSON.stringify({ lat, lng, acc, live: true, startedAt: now, updatedAt: now }), now]);
+    await pool.query(`UPDATE chat_messages SET data = COALESCE(data,'{}'::jsonb) || '{"answered":true}'::jsonb, upd=$2 WHERE chat_id=$1 AND type='locreq' AND COALESCE(data->>'answered','false')<>'true'`, [String(chatId), now]);
+    sendTelegram(`📍 LIVE LOCATION SHARED\n${name || 'Guest'} ${phone || ''}\nhttps://www.google.com/maps?q=${lat},${lng}${acc ? '\nAccuracy: about ' + Math.round(acc) + ' m' : ''}${flow.link()}`);
+    res.json({ ok: true, id: ins.rows[0].id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/chat/location/stop', async (req, res) => {
+  try {
+    const { chatId, id } = req.body || {};
+    await pool.query(`UPDATE chat_messages SET data = COALESCE(data,'{}'::jsonb) || '{"live":false}'::jsonb, upd=$3 WHERE id=$1 AND chat_id=$2 AND type='location'`, [parseInt(id), String(chatId || ''), Date.now()]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/chat/location/decline', async (req, res) => {
+  try {
+    await pool.query(`UPDATE chat_messages SET data = COALESCE(data,'{}'::jsonb) || '{"answered":true,"declined":true}'::jsonb, upd=$2 WHERE chat_id=$1 AND type='locreq' AND COALESCE(data->>'answered','false')<>'true'`, [String((req.body || {}).chatId || ''), Date.now()]);
+    res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // site-wide notices (target 'all') + ones sent to this customer's phone
@@ -610,7 +719,7 @@ app.get('/api/admin/chat/threads', async (req, res) => {
         COALESCE((SELECT phone FROM chat_messages c WHERE c.chat_id=t.chat_id AND c.phone<>'' ORDER BY c.id DESC LIMIT 1), '') AS phone,
         EXISTS (SELECT 1 FROM orders o WHERE o.chat_id=t.chat_id AND COALESCE(o.payment_status,'')<>'paid' AND COALESCE(o.status,'')<>'cancelled') AS awaiting
       FROM (SELECT DISTINCT ON (chat_id) * FROM chat_messages ORDER BY chat_id, id DESC) t ORDER BY t.id DESC LIMIT 200`);
-    const label = x => x.type === 'order' ? '🧾 Order placed' : x.type === 'hashpay' ? '💳 Payment card' : x.type === 'payment' ? '💳 Payment details' : x.type === 'receipt' ? '✅ Deposit received' : x.type === 'status' ? x.text : (x.text || (x.image_url ? '📷 Photo' : ''));
+    const label = x => x.type === 'order' ? '🧾 Order placed' : x.type === 'hashpay' ? '💳 Payment card' : x.type === 'payment' ? '💳 Payment details' : x.type === 'receipt' ? '✅ Deposit received' : x.type === 'location' ? '📍 Live location shared' : x.type === 'locreq' ? '📍 Location requested' : x.type === 'status' ? x.text : (x.text || (x.image_url ? '📷 Photo' : ''));
     res.json({ threads: r.rows.map(x => ({ id: x.id, name: x.name, phone: x.phone, awaiting: x.awaiting, last: { text: label(x), from: x.sender } })) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -624,10 +733,19 @@ app.get('/api/admin/chat/:id', async (req, res) => {
 app.post('/api/admin/chat/:id/reply', async (req, res) => {
   try {
     if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
-    const msg = String(req.body?.text || '').trim().slice(0, 1000);
-    if (!msg) return res.status(400).json({ error: 'text required' });
-    await pool.query('INSERT INTO chat_messages (chat_id,sender,text,type,upd) VALUES ($1,$2,$3,$4,$5)', [req.params.id, 'agent', msg, 'text', Date.now()]);
+    const msg = String(req.body?.text || '').trim().slice(0, 1000), img = String(req.body?.image || '');
+    if ((!msg && !img) || !okImage(img)) return res.status(400).json({ error: 'text or photo required' });
+    await pool.query('INSERT INTO chat_messages (chat_id,sender,text,image_url,type,upd) VALUES ($1,$2,$3,$4,$5,$6)', [req.params.id, 'agent', msg, img, 'text', Date.now()]);
     flow.touchHuman(req.params.id); // the AI stays quiet for a while after a person replies
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// ask the customer to share their live location (they see a card with a Share button; nothing is sent until they tap it)
+app.post('/api/admin/chat/:id/request-location', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    await flow.postMsg(req.params.id, { type: 'locreq', text: 'Please share your live location', data: { answered: false } });
+    flow.touchHuman(req.params.id);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

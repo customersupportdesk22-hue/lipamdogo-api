@@ -35,6 +35,8 @@ module.exports = function createAssistant({ pool, flow }) {
       else if (m.type === 'hashpay' || m.type === 'payment') push('model', '[Payment card shown to the customer]');
       else if (m.type === 'receipt') push('model', '[Deposit received]');
       else if (m.type === 'status') push('model', m.text);
+      else if (m.type === 'locreq') push('model', '[Asked the customer to share their live location]');
+      else if (m.type === 'location') push('user', '[customer shared their live location]');
       else if (m.from === 'customer') push('user', m.text || (m.image_url ? '[customer sent a photo]' : ''));
       else push('model', m.text);
     }

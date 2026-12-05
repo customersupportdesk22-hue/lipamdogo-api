@@ -5141,7 +5141,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 <div class="fp-card"><h3>Live chat</h3><div>Chat with our team inside the app. We reply in minutes.</div><a class="big" href="#" onclick="closeFP('contactsPage');openChatPage();return false;">Start live chat</a></div>
 <div class="fp-card"><h3>Delivery</h3><div>24hrs Countrywide</div></div></div></div>
 
-<div class="fp" id="chatPage"><div class="fp-top"><button onclick="closeFP('chatPage')" aria-label="Back">←</button>Lipa Mdogo Support<small style="margin-left:auto;font-weight:600;color:#2e7d32">● Online</small></div>
+<div class="fp" id="chatPage"><div class="fp-top"><button onclick="closeFP('chatPage')" aria-label="Back">←</button>Lipa Mdogo Support<small style="margin-left:auto;font-weight:600;color:#2e7d32">● Online</small><button class="cp-clear" onclick="cpClear()" title="Clear chat" aria-label="Clear chat">🗑</button></div>
 <div class="msgs" id="cpMsgs"></div>
 <div class="inrow"><label class="cp-attach" id="cpAttach" title="Attach an image" aria-label="Attach an image"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><input type="file" accept="image/*" hidden onchange="cpPhoto(this)"></label><input id="cpInput" placeholder="Type a message" autocomplete="off" onkeydown="if(event.key==='Enter')cpSend()"><button class="cp-send" onclick="cpSend()">Send</button></div></div>
 
@@ -5361,17 +5361,127 @@ async function likeProduct(id){try{await fetch(API_BASE+'/api/products/'+id+'/li
 .rc-due b{font-size:18px}.rc-due.ok{background:#e6f6ea;color:#14622b}
 .rc-foot{margin-top:10px;font-size:12.5px;color:#607d8b}
 
+/* payment card: its own green M-Pesa look, turns amber (attention) once the customer taps Pay, green again when paid */
+#chatPage .m.pcard{padding:0;overflow:hidden;border:1.5px solid #2e9e4f;box-shadow:0 2px 8px rgba(27,143,58,.18);transition:border-color .25s,box-shadow .25s}
+.pcard .pc-top{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 14px;background:linear-gradient(135deg,#17803a,#2eaa52);color:#fff;font-weight:800;font-size:15px}
+.pcard .pc-top i{font-style:normal;font-size:10.5px;letter-spacing:.6px;background:rgba(255,255,255,.22);border-radius:20px;padding:3px 9px}
+.pcard .pc-bd{padding:12px 14px 6px}
+#chatPage .m.pcard{background:#f1faf4}#chatPage .m.pcard.ps-wait{background:#fff8e1}
+#chatPage .m.pcard>small{padding:0 14px 10px;text-align:right}
+.pcard .pc-big{color:#14622b}
+#chatPage .m.pcard.ps-wait{border-color:#ff9800;box-shadow:0 0 0 3px rgba(255,152,0,.25);animation:pcPulse 1.6s ease-in-out infinite}
+.pcard.ps-wait .pc-top{background:linear-gradient(135deg,#ef6c00,#ffa726)}
+.pcard.ps-wait .pc-big{color:#8a4b00}
+.pcard.ps-wait .pc-wait{background:#ffecb3;border-color:#ffb300;color:#6d4c00}
+.pc-pb{margin-top:8px;padding-top:8px;border-top:1px dashed #d9a400}
+@keyframes pcPulse{50%{box-shadow:0 0 0 7px rgba(255,152,0,.08)}}
+/* receipt: delivery truck, call notice, QR code */
+.rc-deliv{display:flex;align-items:center;gap:10px;margin-top:10px;padding:10px 12px;border-radius:10px;background:#f4f7fb;border:1px solid #e3e8ef}
+.rc-truck{width:36px;height:36px;border-radius:50%;background:#0d2f57;display:flex;align-items:center;justify-content:center;font-size:19px;flex:none}
+#chatPage .rc-deliv small{display:block;color:#78909c;font-size:10.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;opacity:1;margin:0}
+.rc-deliv b{color:#0f2a4a;font-size:14px}
+.rc-call{display:flex;gap:8px;margin-top:8px;padding:10px 12px;border-radius:10px;background:#fff8e1;border:1px solid #ffe082;color:#6d4c00;font-size:12.5px;line-height:1.4}
+.rc-qr{display:flex;align-items:center;gap:12px;margin-top:12px;padding-top:12px;border-top:1px dashed #cfd8dc}
+.rc-qr svg{flex:none;border:1px solid #e3e8ef;border-radius:8px}
+.rc-qr b{display:block;color:#0f2a4a;font-size:13px}.rc-qr span{font-size:11.5px;color:#78909c;word-break:break-all}
+/* like / delete / clear */
+#chatPage .m .macts{display:none;gap:8px;margin-top:6px}
+#chatPage .m.sel .macts{display:flex}
+.macts button{border:0;border-radius:14px;padding:5px 11px;font-size:12px;font-weight:700;background:rgba(0,0,0,.08);color:inherit}
+.m.me .macts button{background:rgba(255,255,255,.25)}
+.m .lk{color:#e53935;font-size:13px;margin-left:6px}
+.fp-top .cp-clear{margin-left:8px;font-size:17px}
+/* live location request */
+#chatPage .m.lcard{border:1.5px solid #7e57c2;background:#f6f1ff}
+.lc-h{font-weight:800;color:#4527a0;font-size:15px;margin-bottom:6px}
+.lc-btns{display:flex;gap:8px;margin-top:10px}.lc-btns .pc-btn{flex:1}.pc-btn.ghost{background:#eceff1;color:#455a64}.pc-btn.vio{background:#5e35b1}
+.lc-live{display:inline-block;width:9px;height:9px;border-radius:50%;background:#e53935;margin-right:6px;animation:cpPulse 1s infinite}
+
 </style>
+<script>
+// ===== QR code generator for receipts (no library) =====
+// Tiny QR code generator (byte mode, error correction M, versions 1-10). Returns an SVG string. No libraries.
+function lmdQR(text, px) {
+  var ECC = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26], BLK = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
+  var bytes = unescape(encodeURIComponent(String(text))).split('').map(function (c) { return c.charCodeAt(0); });
+  var ver, size, raw;
+  function rawModules(v) { var r = (16 * v + 128) * v + 64; if (v >= 2) { var n = Math.floor(v / 7) + 2; r -= (25 * n - 10) * n - 55; if (v >= 7) r -= 36; } return r; }
+  for (ver = 1; ver <= 10; ver++) {
+    var cap = Math.floor(rawModules(ver) / 8) - ECC[ver] * BLK[ver], head = 4 + (ver < 10 ? 8 : 16);
+    if (head + bytes.length * 8 <= cap * 8) break;
+  }
+  if (ver > 10) return '';
+  size = ver * 4 + 17; raw = Math.floor(rawModules(ver) / 8);
+  var dataLen = raw - ECC[ver] * BLK[ver], bits = [];
+  function put(v, n) { for (var i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); }
+  put(4, 4); put(bytes.length, ver < 10 ? 8 : 16); bytes.forEach(function (b) { put(b, 8); });
+  put(0, Math.min(4, dataLen * 8 - bits.length)); while (bits.length % 8) bits.push(0);
+  for (var pad = 0xEC; bits.length < dataLen * 8; pad ^= 0xEC ^ 0x11) put(pad, 8);
+  var data = []; for (var i = 0; i < bits.length; i += 8) { var v = 0; for (var j = 0; j < 8; j++) v = (v << 1) | bits[i + j]; data.push(v); }
+  function mul(x, y) { var z = 0; for (var i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11D); z ^= ((y >>> i) & 1) * x; } return z; }
+  function divisor(deg) { var r = []; for (var i = 0; i < deg - 1; i++) r.push(0); r.push(1); var root = 1; for (i = 0; i < deg; i++) { for (var j = 0; j < deg; j++) { r[j] = mul(r[j], root); if (j + 1 < deg) r[j] ^= r[j + 1]; } root = mul(root, 2); } return r; }
+  function remainder(d, div) { var r = div.map(function () { return 0; }); d.forEach(function (b) { var f = b ^ r.shift(); r.push(0); div.forEach(function (c, i) { r[i] ^= mul(c, f); }); }); return r; }
+  var nb = BLK[ver], eccLen = ECC[ver], shortN = nb - raw % nb, shortLen = Math.floor(raw / nb), div = divisor(eccLen), blocks = [], k = 0;
+  for (i = 0; i < nb; i++) { var dat = data.slice(k, k + shortLen - eccLen + (i < shortN ? 0 : 1)); k += dat.length; var ecc = remainder(dat, div); if (i < shortN) dat.push(0); blocks.push(dat.concat(ecc)); }
+  var all = []; for (i = 0; i < blocks[0].length; i++) for (j = 0; j < nb; j++) if (i != shortLen - eccLen || j >= shortN) all.push(blocks[j][i]);
+  var M = [], F = []; for (i = 0; i < size; i++) { M.push(new Array(size).fill(false)); F.push(new Array(size).fill(false)); }
+  function setF(x, y, d) { M[y][x] = d; F[y][x] = true; }
+  for (i = 0; i < size; i++) { setF(6, i, i % 2 == 0); setF(i, 6, i % 2 == 0); }
+  function finder(x, y) { for (var dy = -4; dy <= 4; dy++) for (var dx = -4; dx <= 4; dx++) { var d = Math.max(Math.abs(dx), Math.abs(dy)), xx = x + dx, yy = y + dy; if (xx >= 0 && xx < size && yy >= 0 && yy < size) setF(xx, yy, d != 2 && d != 4); } }
+  finder(3, 3); finder(size - 4, 3); finder(3, size - 4);
+  var pos = []; if (ver > 1) { var na = Math.floor(ver / 7) + 2, step = Math.ceil((ver * 4 + 4) / (na * 2 - 2)) * 2; pos = [6]; for (var p = size - 7; pos.length < na; p -= step) pos.splice(1, 0, p); }
+  pos.forEach(function (a, ia) { pos.forEach(function (b, ib) { if ((ia == 0 && ib == 0) || (ia == 0 && ib == pos.length - 1) || (ia == pos.length - 1 && ib == 0)) return; for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) setF(a + dx, b + dy, Math.max(Math.abs(dx), Math.abs(dy)) != 1); }); });
+  function fmt(mask) {
+    var d = mask, r = d; for (var i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537);
+    var b = ((d << 10) | r) ^ 0x5412, bit = function (n) { return ((b >>> n) & 1) != 0; };
+    for (i = 0; i <= 5; i++) setF(8, i, bit(i)); setF(8, 7, bit(6)); setF(8, 8, bit(7)); setF(7, 8, bit(8)); for (i = 9; i < 15; i++) setF(14 - i, 8, bit(i));
+    for (i = 0; i < 8; i++) setF(size - 1 - i, 8, bit(i)); for (i = 8; i < 15; i++) setF(8, size - 15 + i, bit(i)); setF(8, size - 8, true);
+  }
+  fmt(0);
+  if (ver >= 7) { var r2 = ver; for (i = 0; i < 12; i++) r2 = (r2 << 1) ^ ((r2 >>> 11) * 0x1F25); var vb = (ver << 12) | r2; for (i = 0; i < 18; i++) { var c = ((vb >>> i) & 1) != 0, a = size - 11 + i % 3, b2 = Math.floor(i / 3); setF(a, b2, c); setF(b2, a, c); } }
+  var bi = 0; for (var right = size - 1; right >= 1; right -= 2) { if (right == 6) right = 5; for (var vert = 0; vert < size; vert++) for (j = 0; j < 2; j++) { var x = right - j, up = ((right + 1) & 2) == 0, y = up ? size - 1 - vert : vert; if (!F[y][x] && bi < all.length * 8) { M[y][x] = ((all[bi >>> 3] >>> (7 - (bi & 7))) & 1) != 0; bi++; } } }
+  function mask(m) { for (var y = 0; y < size; y++) for (var x = 0; x < size; x++) { var inv; switch (m) { case 0: inv = (x + y) % 2 == 0; break; case 1: inv = y % 2 == 0; break; case 2: inv = x % 3 == 0; break; case 3: inv = (x + y) % 3 == 0; break; case 4: inv = (Math.floor(x / 3) + Math.floor(y / 2)) % 2 == 0; break; case 5: inv = x * y % 2 + x * y % 3 == 0; break; case 6: inv = (x * y % 2 + x * y % 3) % 2 == 0; break; default: inv = ((x + y) % 2 + x * y % 3) % 2 == 0; } if (inv && !F[y][x]) M[y][x] = !M[y][x]; } }
+  function penalty() {
+    var s = 0, y, x, run, i;
+    for (y = 0; y < size; y++) { run = 1; for (x = 1; x < size; x++) { if (M[y][x] == M[y][x - 1]) { run++; if (run == 5) s += 3; else if (run > 5) s++; } else run = 1; } }
+    for (x = 0; x < size; x++) { run = 1; for (y = 1; y < size; y++) { if (M[y][x] == M[y - 1][x]) { run++; if (run == 5) s += 3; else if (run > 5) s++; } else run = 1; } }
+    for (y = 0; y < size - 1; y++) for (x = 0; x < size - 1; x++) { var c = M[y][x]; if (c == M[y][x + 1] && c == M[y + 1][x] && c == M[y + 1][x + 1]) s += 3; }
+    var pat = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0], rpat = pat.slice().reverse();
+    function match(get, p) { for (var k = 0; k < 11; k++) if ((get(k) ? 1 : 0) != p[k]) return false; return true; }
+    for (y = 0; y < size; y++) for (x = 0; x <= size - 11; x++) { if (match(function (k) { return M[y][x + k]; }, pat) || match(function (k) { return M[y][x + k]; }, rpat)) s += 40; }
+    for (x = 0; x < size; x++) for (y = 0; y <= size - 11; y++) { if (match(function (k) { return M[y + k][x]; }, pat) || match(function (k) { return M[y + k][x]; }, rpat)) s += 40; }
+    var dark = 0; for (y = 0; y < size; y++) for (x = 0; x < size; x++) if (M[y][x]) dark++;
+    s += Math.floor(Math.abs(dark * 20 - size * size * 10) / (size * size)) * 10;
+    return s;
+  }
+  var best = 0, bestP = 1e9; for (i = 0; i < 8; i++) { mask(i); fmt(i); var pn = penalty(); if (pn < bestP) { bestP = pn; best = i; } mask(i); }
+  mask(best); fmt(best);
+  var q = 2, d = '', n = size + q * 2;
+  for (var yy = 0; yy < size; yy++) for (var xx = 0; xx < size; xx++) if (M[yy][xx]) d += 'M' + (xx + q) + ',' + (yy + q) + 'h1v1h-1z';
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + n + ' ' + n + '" width="' + (px || 96) + '" height="' + (px || 96) + '" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="' + n + '" height="' + n + '" fill="#fff"/><path d="' + d + '" fill="#0d2f57"/></svg>';
+}
+</script>
 <script>
 // ===== Deposit payment inside the live chat (HashBack / PayBuddy cards, Paybill details, order + receipt cards) =====
 (function(){
 var TTL=120000;
 CP.cards={};CP.since=0;
+var LOC={id:null,watch:null,beat:null,timer:null,pos:null};
 function el(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e}
 function X(s){return esc3(s)}
 function K(n){return 'KES '+Number(n||0).toLocaleString()}
 function timeSmall(ts){var t=document.createElement('small');t.textContent=new Date(ts||Date.now()).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});return t}
 function fdate(ts){var d=new Date(ts||Date.now());return d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})+', '+d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}
+
+function isPending(d){return d.hpState==='pending'&&(d.provider==='paybuddy'||Date.now()-(d.pendingAt||0)<TTL+5000);}
+function payState(m){var d=m.data||{};
+ if(m.type==='hashpay')return d.hpState==='paid'?'ok':isPending(d)?'wait':'idle';
+ if(m.type==='payment')return d.state==='paid'?'ok':d.state==='claimed'?'wait':'idle';return '';}
+function deliveryHtml(d){
+ return (d.location?'<div class="rc-deliv"><span class="rc-truck">🚚</span><div><small>Delivery to</small><b>'+X(d.location)+'</b></div></div>':'')+
+  '<div class="rc-call"><span>📞</span><div>Please be available and ready to receive our call when your package arrives.</div></div>';}
+function qrHtml(d){if(!d.ref)return '';var svg='';try{svg=lmdQR(API_BASE+'/verify/'+encodeURIComponent(d.ref),88);}catch(e){}
+ return svg?'<div class="rc-qr">'+svg+'<div><b>Scan to verify this receipt</b><span>'+X(d.ref)+'</span></div></div>':'';}
 function cardHtml(m){
  var d=m.data||{};
  if(m.type==='order'){
@@ -5381,30 +5491,40 @@ function cardHtml(m){
    '<div class="rc-sep"></div>'+rows+'<div class="rc-sep"></div>'+
    '<div class="rc-line"><span>Order total</span><b>'+K(d.total)+'</b></div><div class="rc-line"><span>Balance in installments</span><b>'+K(d.balance)+'</b></div>'+
    '<div class="rc-due"><span>'+(paid?'Deposit paid':'Deposit to pay now')+'</span><b>'+K(d.deposit)+'</b></div>'+
-   (d.location?'<div class="rc-foot">Delivery to '+X(d.location)+'</div>':'')+'</div>';}
+   deliveryHtml(d)+qrHtml(d)+'</div>';}
  if(m.type==='hashpay'){
-  var via=d.provider==='paybuddy'?'PayBuddy':'HashBack',pending=d.hpState==='pending'&&(d.provider==='paybuddy'||Date.now()-(d.pendingAt||0)<TTL+5000);
-  var head='<div class="pc-h">Pay deposit<i>M-PESA</i></div><div class="pc-big">'+K(d.amount)+'</div><div class="pc-note" style="margin:-4px 0 8px">'+X(d.summary||'')+'</div>';
-  if(d.hpState==='paid')return head+'<div class="pc-ok">Payment received. Thank you.</div>';
-  if(pending)return head+'<div class="pc-wait">'+(d.provider==='paybuddy'?'Request received. Our team is sending the M-Pesa prompt to <b>'+X(d.phone)+'</b>. Keep your phone nearby.':'Check your phone <b>'+X(d.phone)+'</b> and enter your M-Pesa PIN. Waiting for confirmation…')+'</div>';
-  return head+'<label class="pc-note">M-Pesa number</label><input class="pc-in" data-role="phone" inputmode="tel" value="'+X(d.phone||'')+'" placeholder="07XXXXXXXX"><button class="pc-btn" data-role="pay">Pay '+K(d.amount)+' with M-Pesa</button><div class="pc-note">You will receive an M-Pesa prompt on your phone. Your order is confirmed once the deposit is received.</div>';}
+  var st=payState(m),pb=d.provider==='paybuddy';
+  var top='<div class="pc-top"><span>Pay deposit</span><i>'+(st==='ok'?'PAID':st==='wait'?'WAITING':'M-PESA')+'</i></div>';
+  var body='<div class="pc-big">'+K(d.amount)+'</div><div class="pc-note" style="margin:-4px 0 8px">'+X(d.summary||'')+'</div>';
+  if(st==='ok')body+='<div class="pc-ok">Payment received. Thank you.</div>';
+  else if(st==='wait')body+='<div class="pc-wait">'+(pb?'Request received. Our team is sending the M-Pesa prompt to <b>'+X(d.phone)+'</b>. Keep your phone nearby.<div class="pc-pb"><b>You will see PAYBUDDY</b> on the M-Pesa prompt. It is our secure payment partner. Enter your M-Pesa PIN to complete the deposit.</div>':'Check your phone <b>'+X(d.phone)+'</b> and enter your M-Pesa PIN. Waiting for confirmation…')+'</div>';
+  else body+='<label class="pc-note">M-Pesa number</label><input class="pc-in" data-role="phone" inputmode="tel" value="'+X(d.phone||'')+'" placeholder="07XXXXXXXX"><button class="pc-btn" data-role="pay">Pay '+K(d.amount)+' with M-Pesa</button><div class="pc-note">'+(pb?'You will receive an M-Pesa prompt on your phone showing <b>PAYBUDDY</b>. That is our secure payment partner. ':'You will receive an M-Pesa prompt on your phone. ')+'Your order is confirmed once the deposit is received.</div>';
+  return top+'<div class="pc-bd">'+body+'</div>';}
  if(m.type==='payment'){
-  if(d.state==='paid')return '<div class="pc-h">Payment details</div><div class="pc-ok">Payment received. Thank you.</div>';
+  var ps=payState(m);
+  if(ps==='ok')return '<div class="pc-top"><span>Payment details</span><i>PAID</i></div><div class="pc-bd"><div class="pc-ok">Payment received. Thank you.</div></div>';
   var acc=d.account?'<div class="pc-row"><span>Account number</span><b>'+X(d.account)+' <button class="pc-cp" data-copy="'+X(d.account)+'">Copy</button></b></div>':'';
-  return '<div class="pc-h">Pay deposit via M-Pesa</div><div class="pc-big">'+K(d.amount)+'</div><div class="pc-row"><span>'+X(d.accountLabel)+'</span><b>'+X(d.number)+' <button class="pc-cp" data-copy="'+X(d.number)+'">Copy</button></b></div>'+acc+
+  return '<div class="pc-top"><span>Pay deposit via M-Pesa</span><i>'+(ps==='wait'?'CHECKING':'M-PESA')+'</i></div><div class="pc-bd"><div class="pc-big">'+K(d.amount)+'</div><div class="pc-row"><span>'+X(d.accountLabel)+'</span><b>'+X(d.number)+' <button class="pc-cp" data-copy="'+X(d.number)+'">Copy</button></b></div>'+acc+
    (d.showAccountName&&d.name?'<div class="pc-row"><span>Name</span><b>'+X(d.name)+'</b></div>':'')+
-   (d.state==='claimed'?'<div class="pc-wait" style="margin-top:8px">Thank you. We are verifying your payment…</div>':'<button class="pc-btn alt" data-role="paid" style="margin-top:8px">I have paid</button>')+
-   (d.showPaymentNotice?'<div class="pc-note">Open M-Pesa, choose Lipa na M-Pesa, enter the details above, then tap "I have paid".</div>':'');}
+   (ps==='wait'?'<div class="pc-wait" style="margin-top:8px">Thank you. We are verifying your payment…</div>':'<button class="pc-btn alt" data-role="paid" style="margin-top:8px">I have paid</button>')+
+   (d.showPaymentNotice?'<div class="pc-note">Open M-Pesa, choose Lipa na M-Pesa, enter the details above, then tap "I have paid".</div>':'')+'</div>';}
  if(m.type==='receipt')return '<div class="rc-top"><div><div class="rc-brand">LIPA MDOGO MDOGO</div><div class="rc-title">Payment Receipt</div></div><span class="rc-pill ok">PAID</span></div>'+
   '<div class="rc-body"><div class="rc-meta"><span>Order no.</span><b>'+X(d.ref)+'</b></div><div class="rc-meta"><span>Date</span><b>'+fdate(m.ts)+'</b></div>'+(d.receipt?'<div class="rc-meta"><span>M-Pesa code</span><b>'+X(d.receipt)+'</b></div>':'')+
   '<div class="rc-sep"></div><div class="rc-line"><span>Balance in installments</span><b>'+K(d.balance)+'</b></div><div class="rc-due ok"><span>Deposit received</span><b>'+K(d.paid||d.deposit)+'</b></div>'+
-  '<div class="rc-foot">Next: a quick KYC check, then we arrange delivery.</div></div>';
+  '<div class="rc-foot">Next: a quick KYC check, then we arrange delivery.</div>'+deliveryHtml(d)+qrHtml(d)+'</div>';
+ if(m.type==='locreq'){
+  if(d.declined)return '<div class="lc-h">📍 Location request</div><div class="pc-note">You chose not to share your location. You can still type your landmark in the chat.</div>';
+  if(d.answered)return '<div class="lc-h">📍 Location request</div><div class="pc-ok">Thank you. Your location was shared.</div>';
+  return '<div class="lc-h">📍 Share your live location?</div><div style="font-size:13.5px;color:#37474f">Our team asked for your live location to find your delivery address. It is shared only after you tap Share, updates while this chat stays open, and stops after 30 minutes or when you tap Stop.</div><div class="lc-btns"><button class="pc-btn vio" data-role="locshare">Share live location</button><button class="pc-btn ghost" data-role="locno">Not now</button></div>';}
+ if(m.type==='location'){
+  var on=!!(d.live&&LOC.id&&String(LOC.id)===String(m.id));
+  return on?'<div class="lc-h"><span class="lc-live"></span>Sharing your live location</div><div class="pc-note">Keep this chat open so we can follow your position. <button class="pc-cp" data-role="locstop">Stop sharing</button></div>':'<div class="lc-h">📍 Location shared</div><div class="pc-note">Sharing has stopped.</div>';}
  return '';
 }
 function build(m){
  var d=document.createElement('div');
- if(['order','hashpay','payment','receipt'].indexOf(m.type)>-1){
-  d.className='m card'+((m.type==='order'||m.type==='receipt')?' rcard':'');d.innerHTML=cardHtml(m);d.appendChild(timeSmall(m.ts));
+ if(['order','hashpay','payment','receipt','locreq','location'].indexOf(m.type)>-1){
+  d.className='m card'+((m.type==='order'||m.type==='receipt')?' rcard':'')+((m.type==='hashpay'||m.type==='payment')?' pcard ps-'+payState(m):'')+((m.type==='locreq'||m.type==='location')?' lcard':'');d.innerHTML=cardHtml(m);d.appendChild(timeSmall(m.ts));
   if(m.data&&m.data.hidden)d.style.display='none';
   return d;}
  if(m.type==='status'){d.className='m st'+((m.data&&m.data.kind&&m.data.kind!=='pending')?' bad':'');d.textContent=m.text;return d;}
@@ -5412,7 +5532,10 @@ function build(m){
  if(m.ai){var b=el('span','ai','Assistant');d.appendChild(b);d.appendChild(document.createElement('br'));}
  if(m.image_url){var a=document.createElement('a');a.href=m.image_url;a.target='_blank';var im=document.createElement('img');im.src=m.image_url;im.style.cssText='max-width:100%;border-radius:10px;display:block;margin-bottom:4px';a.appendChild(im);d.appendChild(a);}
  if(m.text){var s=document.createElement('span');s.textContent=m.text;d.appendChild(s);}
- d.appendChild(timeSmall(m.ts));return d;
+ if(m.liked&&m.from!=='customer'){var h=document.createElement('span');h.className='lk';h.textContent='♥';d.appendChild(h);}
+ d.dataset.mid=m.id;d.appendChild(timeSmall(m.ts));
+ var ac=document.createElement('div');ac.className='macts';ac.innerHTML=(m.from==='customer'?'':'<button data-role="like">'+(m.liked?'♥ Liked':'♡ Like')+'</button>')+'<button data-role="del">🗑 Delete</button>';d.appendChild(ac);
+ return d;
 }
 cpAdd=function(m){
  if(CP.seen[m.id])return;CP.seen[m.id]=1;
@@ -5420,6 +5543,7 @@ cpAdd=function(m){
  if(m.type&&m.type!=='text'&&m.type!=='status')CP.cards[m.id]={m:m,el:d};
  box.scrollTop=box.scrollHeight;if(typeof m.id==='number'&&m.id>CP.last)CP.last=m.id;
 };
+function forceRefresh(m){var c=CP.cards[m.id];if(!c)return;var n=build(m);c.el.replaceWith(n);CP.cards[m.id]={m:m,el:n};}
 function refresh(m){var c=CP.cards[m.id];if(!c)return;var keep=null;
  var inp=c.el.querySelector('[data-role=phone]');if(inp&&document.activeElement===inp)return; // never wipe what the customer is typing
  var n=build(m);c.el.replaceWith(n);CP.cards[m.id]={m:m,el:n};}
@@ -5428,7 +5552,7 @@ function bootShow(txt){var b=document.getElementById('cpMsgs');if(!b||document.g
 function bootHide(){var e=document.getElementById('cpBoot');if(e)e.remove();}
 cpPoll=async function(){
  try{
-  var r=await fetch(API_BASE+'/api/chat/messages?chatId='+encodeURIComponent(CP.id)+'&after='+CP.last+'&since='+CP.since);
+  var r=await fetch(API_BASE+'/api/chat/messages?chatId='+encodeURIComponent(CP.id)+'&after='+CP.last+'&since='+CP.since+(CP.loaded?'':'&own=1'));
   if(!r.ok)throw new Error('bad');var j=await r.json();
   bootHide();
   (j.updated||[]).forEach(refresh);(j.messages||[]).forEach(cpAdd);if(j.now)CP.since=j.now;
@@ -5456,23 +5580,70 @@ openChatPage=function(opts){
  CP.timer=setInterval(function(){cpPoll()},2000);fitChat();
  if(CP.fromOrder){var q=0,fast=setInterval(function(){cpPoll();if(++q>=8||!document.getElementById('chatPage').classList.contains('show'))clearInterval(fast)},700);}
 };
+function sysMsg(text){cpAdd({id:'e'+Date.now(),type:'status',from:'agent',text:text,data:{kind:'failed'},ts:Date.now()});}
+function post(path,body){return fetch(API_BASE+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return{}})});}
+function locStop(notify){var id=LOC.id;if(LOC.watch!=null&&navigator.geolocation)navigator.geolocation.clearWatch(LOC.watch);clearInterval(LOC.beat);clearTimeout(LOC.timer);LOC.watch=null;LOC.id=null;LOC.pos=null;
+ if(id){if(notify)post('/api/chat/location/stop',{chatId:CP.id,id:id}).catch(function(){});var c=CP.cards[id];if(c){c.m.data=Object.assign({},c.m.data,{live:false});forceRefresh(c.m);}}}
+function locShare(btn){
+ if(!navigator.geolocation){sysMsg('Your browser cannot share location. Please type your landmark in the chat.');return;}
+ btn.disabled=true;btn.textContent='Getting your location…';
+ navigator.geolocation.getCurrentPosition(function(p){
+  var u=cpUser(),c=p.coords;
+  post('/api/chat/location',{chatId:CP.id,name:u.name||'Guest',phone:u.phone||'',lat:c.latitude,lng:c.longitude,acc:c.accuracy}).then(function(j){
+   if(!j.ok||!j.id){btn.disabled=false;btn.textContent='Share live location';sysMsg('We could not share your location. Please try again.');return;}
+   LOC.id=j.id;LOC.pos=c;
+   Object.keys(CP.cards).forEach(function(k){var x=CP.cards[k];if(x.m.type==='locreq'){x.m.data=Object.assign({},x.m.data,{answered:true});forceRefresh(x.m);}});
+   cpAdd({id:j.id,type:'location',from:'customer',data:{live:true,lat:c.latitude,lng:c.longitude},ts:Date.now()});
+   LOC.watch=navigator.geolocation.watchPosition(function(pp){LOC.pos=pp.coords;},function(){},{enableHighAccuracy:true,maximumAge:10000});
+   LOC.beat=setInterval(function(){var q=LOC.pos;if(!q||!LOC.id)return;post('/api/chat/location',{chatId:CP.id,id:LOC.id,lat:q.latitude,lng:q.longitude,acc:q.accuracy}).then(function(r){if(r&&r.stopped)locStop(false);}).catch(function(){});},15000);
+   LOC.timer=setTimeout(function(){locStop(true);},30*60*1000);
+  }).catch(function(){btn.disabled=false;btn.textContent='Share live location';sysMsg('No connection. Please check your internet and try again.');});
+ },function(err){btn.disabled=false;btn.textContent='Share live location';sysMsg(err&&err.code===1?'Location permission was denied. Allow location for this site in your browser settings and tap Share again, or type your landmark in the chat.':'We could not get your location. Please try again or type your landmark in the chat.');},{enableHighAccuracy:true,timeout:20000,maximumAge:0});
+}
+window.cpClear=async function(){
+ if(!confirm('Clear this chat from your screen? Your orders, payment cards and receipts will stay.'))return;
+ try{await post('/api/chat/clear',{chatId:CP.id});}catch(e){}
+ [].slice.call(document.querySelectorAll('#cpMsgs .m')).forEach(function(n){if(!n.classList.contains('rcard')&&!n.classList.contains('pcard'))n.remove();});
+ Object.keys(CP.cards).forEach(function(k){var t=CP.cards[k].m.type;if(t==='locreq'||t==='location')delete CP.cards[k];});
+};
 document.addEventListener('click',async function(e){
  var t=e.target;if(!t||!t.closest)return;
  var cp=t.closest('[data-copy]');if(cp){try{await navigator.clipboard.writeText(cp.getAttribute('data-copy'));cp.textContent='Copied';setTimeout(function(){cp.textContent='Copy'},1500)}catch(x){}return;}
- var btn=t.closest('[data-role=pay],[data-role=paid]');if(!btn)return;
+ var role=(t.closest('[data-role]')||{getAttribute:function(){return ''}}).getAttribute('data-role');
+ // like / delete a message, or tap a bubble to show those buttons
+ if(role==='like'||role==='del'){
+  var bub=t.closest('.m'),mid=bub&&bub.dataset.mid;if(!mid||isNaN(mid))return;
+  if(role==='del'){bub.remove();post('/api/chat/message/'+mid+'/delete',{chatId:CP.id}).catch(function(){});}
+  else{var j=await post('/api/chat/message/'+mid+'/like',{chatId:CP.id});if(j&&typeof j.liked==='boolean'){var lk=bub.querySelector('.lk');if(j.liked&&!lk){lk=document.createElement('span');lk.className='lk';lk.textContent='♥';bub.insertBefore(lk,bub.querySelector('small'));}else if(!j.liked&&lk)lk.remove();t.closest('[data-role]').textContent=j.liked?'♥ Liked':'♡ Like';}}
+  return;}
+ if(role==='locshare'){locShare(t.closest('[data-role]'));return;}
+ if(role==='locstop'){locStop(true);return;}
+ if(role==='locno'){post('/api/chat/location/decline',{chatId:CP.id}).catch(function(){});Object.keys(CP.cards).forEach(function(k){var x=CP.cards[k];if(x.m.type==='locreq'){x.m.data=Object.assign({},x.m.data,{answered:true,declined:true});forceRefresh(x.m);}});return;}
+ var btn=t.closest('[data-role=pay],[data-role=paid]');
+ if(!btn){var b2=t.closest('#cpMsgs .m.me,#cpMsgs .m.them');if(b2&&!t.closest('a,button,input')&&b2.dataset.mid&&!isNaN(b2.dataset.mid)){var was=b2.classList.contains('sel');[].forEach.call(document.querySelectorAll('#cpMsgs .m.sel'),function(n){n.classList.remove('sel')});if(!was)b2.classList.add('sel');}return;}
  var cardEl=btn.closest('.m.card'),id=Object.keys(CP.cards).filter(function(k){return CP.cards[k].el===cardEl})[0];if(!id)return;
- var d=CP.cards[id].m.data||{};btn.disabled=true;
+ var d=CP.cards[id].m.data||{},isPay=btn.getAttribute('data-role')==='pay',oldTxt=btn.textContent;btn.disabled=true;
+ // the card turns to the attention colour the moment the customer taps Pay
+ if(isPay){cardEl.classList.remove('ps-idle');cardEl.classList.add('ps-wait');btn.textContent='Sending request…';}
+ var revert=function(){btn.disabled=false;btn.textContent=oldTxt;cardEl.classList.remove('ps-wait');cardEl.classList.add('ps-idle');};
  try{
   var res,j;
-  if(btn.getAttribute('data-role')==='pay'){
+  if(isPay){
    var phone=(cardEl.querySelector('[data-role=phone]')||{}).value||'';
    res=await fetch(API_BASE+'/api/chat/hashpay/pay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chatId:CP.id,ref:d.ref,phone:phone})});
   }else res=await fetch(API_BASE+'/api/chat/paid',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chatId:CP.id,ref:d.ref})});
   j=await res.json().catch(function(){return{}});
-  if(!res.ok||j.error){cpAdd({id:'e'+Date.now(),type:'status',from:'agent',text:j.error||'Something went wrong. Please try again.',data:{kind:'failed'},ts:Date.now()});btn.disabled=false;}
+  if(!res.ok||j.error){cpAdd({id:'e'+Date.now(),type:'status',from:'agent',text:j.error||'Something went wrong. Please try again.',data:{kind:'failed'},ts:Date.now()});revert();}
+  else if(isPay&&j.ok===false){revert();} // the server already posted its own explanation in the chat
+  else{var m=CP.cards[id].m;m.data=Object.assign({},m.data,isPay?{hpState:'pending',pendingAt:Date.now(),phone:(cardEl.querySelector('[data-role=phone]')||{}).value||m.data.phone}:{state:'claimed'});forceRefresh(m);}
   cpPoll();
- }catch(x){btn.disabled=false;cpAdd({id:'e'+Date.now(),type:'status',from:'agent',text:'No connection. Please check your internet and try again.',data:{kind:'failed'},ts:Date.now()});}
+ }catch(x){revert();cpAdd({id:'e'+Date.now(),type:'status',from:'agent',text:'No connection. Please check your internet and try again.',data:{kind:'failed'},ts:Date.now()});}
 });
+// photos / text sent by the customer keep their server id so they can be liked or deleted
+cpSend=async function(img){var i=document.getElementById('cpInput'),isImg=typeof img==='string',t=isImg?'':i.value.trim();if(!t&&!isImg)return;
+ if(!isImg)i.value='';var u=cpUser(),tmp='tmp'+Date.now();cpAdd({id:tmp,from:'customer',text:t,image_url:isImg?img:'',ts:Date.now()});
+ try{var j=await post('/api/chat/send',{chatId:CP.id,name:u.name||'Guest',phone:u.phone||'',text:t,image:isImg?img:''});
+  if(j&&j.id){CP.seen[j.id]=1;var el=document.querySelector('#cpMsgs [data-mid="'+tmp+'"]');if(el)el.dataset.mid=j.id;}}catch(e){}};
 // ===== Checkout: Place Order (as before) and Pay Deposit (opens the live chat with the payment card) =====
 window.submitCheckoutDeposit=async function(){
  var info=validateCheckout();if(!info)return;
