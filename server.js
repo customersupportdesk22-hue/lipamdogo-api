@@ -6,7 +6,19 @@ const crypto = require('crypto');
 const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(cors());
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false }
+});
+
+const flow = require('./payflow')({ pool, app, express, sendTelegram, isAdminReq });
+const assistant = require('./assistant')({ pool, flow });
+const productAI = require('./productai');
+// HashPay webhook needs the raw body for the signature check, so it is mounted before the JSON parser
+flow.mountWebhook();
 
 app.use(express.json({ limit: '25mb' }));
 
@@ -24,11 +36,7 @@ app.get('/admin-chat', (req, res) => {
   res.sendFile(path.join(__dirname, 'admin-chat.html'));
 });
 
-// ==================== DATABASE ====================
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false }
-});
+// (database pool is created at the top of the file)
 
 // ==================== R2 CLIENT ====================
 const r2 = new S3Client({
@@ -41,9 +49,48 @@ const r2 = new S3Client({
 });
 
 // ==================== HELPERS ====================
-function hashPwd(pwd) {
-  return crypto.createHash('sha256').update(pwd).digest('hex');
+// Admin sessions: admin_<id>_<issuedAt>_<hmac>. The signature stops anyone forging a token; sessions last 30 days.
+const TOKEN_SECRET = process.env.ADMIN_TOKEN_SECRET || crypto.createHash('sha256').update('lipa-admin|' + (process.env.DATABASE_URL || '') + '|' + (process.env.R2_SECRET_KEY || '')).digest('hex');
+function signAdminToken(id) {
+  const body = 'admin_' + id + '_' + Date.now();
+  return body + '_' + crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('hex').slice(0, 40);
 }
+function isAdminReq(req) {
+  const token = String(req.headers.authorization || '').replace('Bearer ', '');
+  const m = token.match(/^(admin_(\d+)_(\d+))_([a-f0-9]{40})$/);
+  if (!m) return false;
+  const exp = crypto.createHmac('sha256', TOKEN_SECRET).update(m[1]).digest('hex').slice(0, 40);
+  const a = Buffer.from(m[4]), b = Buffer.from(exp);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  return Date.now() - Number(m[3]) < 30 * 24 * 3600 * 1000;
+}
+// Passwords: salted scrypt ("scrypt$salt$hash"). Old unsalted SHA-256 hashes still work and are upgraded automatically at the next login.
+const scryptAsync = (pwd, salt) => new Promise((ok, no) => crypto.scrypt(String(pwd), salt, 64, (e, k) => (e ? no(e) : ok(k))));
+async function hashPwd(pwd) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return 'scrypt$' + salt + '$' + (await scryptAsync(pwd, salt)).toString('hex');
+}
+const isLegacyHash = stored => !String(stored || '').startsWith('scrypt$');
+async function checkPwd(pwd, stored) {
+  stored = String(stored || '');
+  let a, b;
+  if (!isLegacyHash(stored)) {
+    const [, salt, h] = stored.split('$');
+    if (!salt || !h) return false;
+    a = Buffer.from(h, 'hex'); b = await scryptAsync(pwd, salt);
+  } else { a = Buffer.from(stored); b = Buffer.from(crypto.createHash('sha256').update(String(pwd)).digest('hex')); }
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+// Brute-force guard: 10 failed attempts per 15 minutes for the same address + account.
+const failLog = new Map();
+function tooMany(req, who) {
+  const k = req.ip + '|' + String(who || '').toLowerCase().slice(0, 80), now = Date.now();
+  const arr = (failLog.get(k) || []).filter(t => now - t < 15 * 60 * 1000);
+  failLog.set(k, arr);
+  return arr.length >= 10;
+}
+const noteFail = (req, who) => { const k = req.ip + '|' + String(who || '').toLowerCase().slice(0, 80); (failLog.get(k) || failLog.set(k, []).get(k)).push(Date.now()); };
+setInterval(() => { const now = Date.now(); for (const [k, v] of failLog) if (!v.some(t => now - t < 900000)) failLog.delete(k); }, 600000).unref();
 
 async function sendTelegram(message) {
   if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID) return;
@@ -66,6 +113,10 @@ function getNextCloudinary() {
 }
 
 // ==================== HEALTH ====================
+app.get('/api/admin/ai-status', (req, res) => {
+  if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+  res.json({ keySet: !!process.env.GEMINI_API_KEY, enabled: assistant.enabled(), duty: flow.isDuty(), cloudflare: !!(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN), lastOk: assistant.state.lastOk, lastError: assistant.state.lastError, lastErrorAt: assistant.state.lastErrorAt, replies: assistant.state.replies });
+});
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
 });
@@ -135,11 +186,12 @@ app.post('/api/signup', async (req, res) => {
   try {
     const { name, phone, email, password } = req.body;
     if (!name || !phone || !password) return res.status(400).json({ error: 'Missing fields' });
+    if (String(password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
     const existing = await pool.query('SELECT id FROM users WHERE phone = $1', [phone]);
     if (existing.rows.length > 0) return res.status(409).json({ error: 'Phone already registered' });
     const r = await pool.query(
       'INSERT INTO users (name, phone, email, password_hash) VALUES ($1,$2,$3,$4) RETURNING id, name, phone, email',
-      [name, phone, email || '', hashPwd(password)]
+      [name, phone, email || '', await hashPwd(password)]
     );
     res.json({ user: r.rows[0], token: 'local_' + r.rows[0].id });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -148,24 +200,53 @@ app.post('/api/signup', async (req, res) => {
 app.post('/api/login', async (req, res) => {
   try {
     const { email, password } = req.body;
+    if (!email || !password) return res.status(400).json({ error: 'Phone/email and password required' });
+    if (tooMany(req, email)) return res.status(429).json({ error: 'Too many attempts. Please wait 15 minutes and try again.' });
     const r = await pool.query('SELECT * FROM users WHERE phone = $1 OR email = $1', [email]);
     if (r.rows.length === 0) return res.status(401).json({ error: 'Invalid credentials' });
     const user = r.rows[0];
-    if (hashPwd(password) !== user.password_hash) return res.status(401).json({ error: 'Invalid credentials' });
+    if (!(await checkPwd(password, user.password_hash))) { noteFail(req, email); return res.status(401).json({ error: 'Invalid credentials' }); }
+    if (isLegacyHash(user.password_hash)) pool.query('UPDATE users SET password_hash=$1 WHERE id=$2', [await hashPwd(password), user.id]).catch(() => {});
     res.json({ user: { id: user.id, name: user.name, phone: user.phone, email: user.email }, token: 'local_' + user.id });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Password reset needs proof. The customer asks for a code, the code arrives on YOUR Telegram, and you give it to them
+// only after confirming it is really them (call the number on the account). Codes last 15 minutes and allow 5 tries.
+const d9 = s => String(s || '').replace(/\D/g, '').slice(-9);
+const codeHash = (d, code) => crypto.createHmac('sha256', TOKEN_SECRET).update('reset|' + d + '|' + code).digest('hex');
+const userByPhone = async d => (await pool.query("SELECT id, name, phone FROM users WHERE RIGHT(regexp_replace(phone, '\\D', '', 'g'), 9) = $1 LIMIT 1", [d])).rows[0];
+app.post('/api/reset-password/request', async (req, res) => {
+  try {
+    const d = d9(req.body && req.body.phone);
+    if (d.length < 9) return res.status(400).json({ error: 'Please enter your phone number.' });
+    if (tooMany(req, 'rq' + d)) return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    noteFail(req, 'rq' + d);
+    const u = await userByPhone(d);
+    if (u) {
+      const code = String(crypto.randomInt(100000, 1000000));
+      await pool.query('INSERT INTO password_resets (phone, code_hash, expires_at, attempts) VALUES ($1,$2,$3,0) ON CONFLICT (phone) DO UPDATE SET code_hash=$2, expires_at=$3, attempts=0', [d, codeHash(d, code), Date.now() + 15 * 60 * 1000]);
+      sendTelegram('🔑 PASSWORD RESET REQUEST\n' + (u.name || 'Customer') + ' (' + u.phone + ')\nCode: ' + code + '\n\nCall the customer to confirm it is them, then give them this code. It expires in 15 minutes.');
+    }
+    // same answer whether or not the number has an account
+    res.json({ ok: true, message: 'If this number has an account, our team will contact you with a reset code.' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.post('/api/reset-password', async (req, res) => {
   try {
-    const { phone, newPassword } = req.body;
-    if (!phone || !newPassword) return res.status(400).json({ error: 'Phone and new password required' });
-    if (newPassword.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
-
-    const existing = await pool.query('SELECT id FROM users WHERE phone = $1', [phone]);
-    if (existing.rows.length === 0) return res.status(404).json({ error: 'No account found with this phone number' });
-
-    await pool.query('UPDATE users SET password_hash = $1 WHERE phone = $2', [hashPwd(newPassword), phone]);
+    const { phone, code, newPassword } = req.body || {};
+    const d = d9(phone);
+    if (d.length < 9 || !code || !newPassword) return res.status(400).json({ error: 'Phone, code and new password required' });
+    if (String(newPassword).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    const bad = { error: 'Invalid or expired code. Please request a new one.' };
+    const r = (await pool.query('SELECT * FROM password_resets WHERE phone=$1', [d])).rows[0];
+    if (!r || Number(r.expires_at) < Date.now() || r.attempts >= 5) { if (r) await pool.query('DELETE FROM password_resets WHERE phone=$1', [d]); return res.status(400).json(bad); }
+    const a = Buffer.from(String(r.code_hash)), b = Buffer.from(codeHash(d, String(code).trim()));
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) { await pool.query('UPDATE password_resets SET attempts=attempts+1 WHERE phone=$1', [d]); return res.status(400).json(bad); }
+    const u = await userByPhone(d);
+    if (!u) return res.status(400).json(bad);
+    await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [await hashPwd(newPassword), u.id]);
+    await pool.query('DELETE FROM password_resets WHERE phone=$1', [d]);
     res.json({ ok: true, message: 'Password reset successfully' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -179,7 +260,7 @@ app.post('/api/admin/setup', async (req, res) => {
     if (!email || !password || password.length < 6) return res.status(400).json({ error: 'Invalid email or password' });
     const r = await pool.query(
       'INSERT INTO admins (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, name',
-      [email, name || 'Admin', hashPwd(password)]
+      [email, name || 'Admin', await hashPwd(password)]
     );
     res.json({ admin: r.rows[0], message: 'Admin created successfully' });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -189,11 +270,13 @@ app.post('/api/admin/login', async (req, res) => {
   try {
     const { email, password } = req.body;
     if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
+    if (tooMany(req, email)) return res.status(429).json({ error: 'Too many attempts. Please wait 15 minutes and try again.' });
     const r = await pool.query('SELECT * FROM admins WHERE email = $1', [email]);
     if (r.rows.length === 0) return res.status(401).json({ error: 'Invalid credentials' });
     const admin = r.rows[0];
-    if (hashPwd(password) !== admin.password_hash) return res.status(401).json({ error: 'Invalid credentials' });
-    const token = 'admin_' + admin.id + '_' + Date.now();
+    if (!(await checkPwd(password, admin.password_hash))) { noteFail(req, email); return res.status(401).json({ error: 'Invalid credentials' }); }
+    if (isLegacyHash(admin.password_hash)) pool.query('UPDATE admins SET password_hash=$1 WHERE id=$2', [await hashPwd(password), admin.id]).catch(() => {});
+    const token = signAdminToken(admin.id);
     res.json({ admin: { id: admin.id, email: admin.email, name: admin.name }, token });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -201,7 +284,7 @@ app.post('/api/admin/login', async (req, res) => {
 app.get('/api/admin/me', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     const id = parseInt(token.split('_')[1]);
     const r = await pool.query('SELECT id, email, name FROM admins WHERE id = $1', [id]);
     if (r.rows.length === 0) return res.status(401).json({ error: 'Unauthorized' });
@@ -213,7 +296,7 @@ app.get('/api/admin/me', async (req, res) => {
 app.get('/api/admin/orders', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     const r = await pool.query('SELECT * FROM orders ORDER BY created_at DESC LIMIT 200');
     res.json({ orders: r.rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -222,7 +305,7 @@ app.get('/api/admin/orders', async (req, res) => {
 app.put('/api/admin/orders/:id/status', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     const { status } = req.body;
     const r = await pool.query('UPDATE orders SET status = $1 WHERE id = $2 RETURNING *', [status, req.params.id]);
     res.json({ order: r.rows[0] });
@@ -232,7 +315,7 @@ app.put('/api/admin/orders/:id/status', async (req, res) => {
 app.delete('/api/admin/orders/:id', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     await pool.query('DELETE FROM orders WHERE id = $1', [req.params.id]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -240,7 +323,7 @@ app.delete('/api/admin/orders/:id', async (req, res) => {
 app.post('/api/admin/products', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     const b = req.body;
     const r = await pool.query(
       `INSERT INTO products (name, brand, category, section, price, old_price, deposit, daily, storage, screen, camera, front_camera, chipset, ram, battery, os, badge, img, img2, img3, video_url, trending, sold_out, description, months, network, colours)
@@ -254,7 +337,7 @@ app.post('/api/admin/products', async (req, res) => {
 app.put('/api/admin/products/:id', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     const b = req.body;
     const r = await pool.query(
       `UPDATE products SET name=$1, brand=$2, category=$3, section=$4, price=$5, old_price=$6, deposit=$7, daily=$8, storage=$9, screen=$10, camera=$11, front_camera=$12, chipset=$13, ram=$14, battery=$15, os=$16, badge=$17, img=$18, img2=$19, img3=$20, video_url=$21, trending=$22, sold_out=$23, description=$24, months=$25, network=$26, colours=$27 WHERE id=$28 RETURNING *`,
@@ -267,7 +350,7 @@ app.put('/api/admin/products/:id', async (req, res) => {
 app.delete('/api/admin/products/:id', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     await pool.query('DELETE FROM products WHERE id = $1', [req.params.id]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -276,7 +359,7 @@ app.delete('/api/admin/products/:id', async (req, res) => {
 app.post('/api/admin/bulk-products', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     const { products } = req.body;
     if (!Array.isArray(products) || !products.length) return res.status(400).json({ error: 'No products' });
 
@@ -298,7 +381,7 @@ app.post('/api/admin/bulk-products', async (req, res) => {
 app.get('/api/admin/users', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     const r = await pool.query('SELECT id, name, phone, email, created_at FROM users ORDER BY created_at DESC LIMIT 200');
     res.json({ users: r.rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -308,7 +391,7 @@ app.get('/api/admin/users', async (req, res) => {
 app.put('/api/admin/password', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     const adminId = parseInt(token.split('_')[1]);
     const { currentPassword, newPassword } = req.body;
     if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Missing fields' });
@@ -318,96 +401,47 @@ app.put('/api/admin/password', async (req, res) => {
     if (r.rows.length === 0) return res.status(404).json({ error: 'Admin not found' });
     const admin = r.rows[0];
 
-    if (hashPwd(currentPassword) !== admin.password_hash) {
+    if (!(await checkPwd(currentPassword, admin.password_hash))) {
       return res.status(401).json({ error: 'Current password incorrect' });
     }
 
-    await pool.query('UPDATE admins SET password_hash = $1 WHERE id = $2', [hashPwd(newPassword), adminId]);
+    await pool.query('UPDATE admins SET password_hash = $1 WHERE id = $2', [await hashPwd(newPassword), adminId]);
     res.json({ ok: true, message: 'Password updated' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ==================== AI DESCRIPTION ====================
+// ==================== AI DESCRIPTION / SPECS (Gemini) ====================
+const KNOWN_SPECS = {
+  'redmi note 17 pro': { brand: 'Redmi', screen: '6.8 Inches, 720 x 1570 Pixels', camera: '50MP + 8MP Dual', front_camera: '18MP F1.9', ram: '8GB LPDDR4X', storage: '512GB', battery: '8340mAh, 67W', chipset: 'Snapdragon 7 Gen 4', os: 'Android 16, HyperOS 3', network: '5G' },
+  'samsung galaxy a16': { brand: 'Samsung', screen: '6.7 Inches Super AMOLED', camera: '50MP Triple', front_camera: '13MP', ram: '4GB', storage: '128GB', battery: '5000mAh, 25W', chipset: 'Helio G99', os: 'Android 14, One UI', network: '4G LTE' }
+};
 app.post('/api/admin/ai-description', async (req, res) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-
-    const { name, brand, specs } = req.body;
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const { name, brand, specs, price, deposit } = req.body || {};
     if (!name) return res.status(400).json({ error: 'Product name required' });
-
-    if (process.env.GEMINI_API_KEY) {
-      try {
-        const prompt = `Write a professional, sales-focused product description (2-3 short paragraphs, max 100 words) for this product being sold in Kenya on installments.\n\nProduct: ${name}\nBrand: ${brand || 'Unknown'}\nSpecs: ${specs || 'N/A'}\n\nFormat: engaging, no bullet points, mention the value proposition for Kenyan buyers.`;
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-        });
-        const data = await r.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text) return res.json({ description: text.trim(), source: 'gemini' });
-      } catch (e) { /* fall through */ }
+    try {
+      const r = await productAI.describe({ name, brand, specs, price, deposit });
+      return res.json({ description: r.description, highlights: r.highlights, source: 'gemini' });
+    } catch (e) {
+      console.error('[ai-description]', e.message);
+      const parts = [`The ${name} is now available at Lipa Mdogo Mdogo with a small deposit and easy installments.`];
+      if (brand) parts.push(`As a trusted ${brand} product, it delivers reliable performance and quality you can count on.`);
+      parts.push('Pay only the deposit today and clear the balance in small installments. Delivery countrywide in Kenya.');
+      return res.json({ description: parts.join('\n\n'), highlights: [], source: 'template', warning: 'AI unavailable: ' + e.message });
     }
-
-    const parts = [];
-    parts.push(`The ${name} is now available at Lipa Mdogo Mdogo with a small deposit and easy installments.`);
-    if (brand) parts.push(`As a trusted ${brand} product, it delivers reliable performance and quality you can count on.`);
-    if (specs) {
-      const sl = [];
-      if (specs.screen) sl.push(`${specs.screen} display`);
-      if (specs.camera) sl.push(`${specs.camera} camera`);
-      if (specs.ram) sl.push(`${specs.ram} RAM`);
-      if (specs.storage) sl.push(`${specs.storage} storage`);
-      if (specs.battery) sl.push(`${specs.battery} battery`);
-      if (sl.length) parts.push(`Key features include a ${sl.join(', ')}.`);
-    }
-    parts.push(`Pay only the deposit today and clear the balance in small daily or weekly installments. Free delivery countrywide in Kenya.`);
-    res.json({ description: parts.join('\n\n'), source: 'template' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ==================== AI SPECS LOOKUP ====================
 app.post('/api/admin/ai-specs', async (req, res) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
-
-    const { name } = req.body;
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const { name } = req.body || {};
     if (!name) return res.status(400).json({ error: 'Product name required' });
-
-    if (process.env.GEMINI_API_KEY) {
-      try {
-        const prompt = `Return ONLY a JSON object with specs for: "${name}". No markdown, no code fences. Format: {"brand":"...","screen":"...","camera":"...","front_camera":"...","ram":"...","storage":"...","battery":"...","chipset":"...","os":"...","network":"...","months":6,"price_ksh":0}. Use empty string if unknown.`;
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-        });
-        const data = await r.json();
-        let text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        text = text.replace(/```json|```/g, '').trim();
-        const specs = JSON.parse(text);
-        return res.json({ specs, source: 'gemini' });
-      } catch (e) { /* fall through */ }
-    }
-
-    const knownSpecs = {
-      'redmi note 17 pro': { brand: 'Redmi', screen: '6.8 Inches, 720 x 1570 Pixels', camera: '50MP + 8MP Dual', front_camera: '18MP F1.9', ram: '8GB LPDDR4X', storage: '512GB', battery: '8340mAh, 67W', chipset: 'Snapdragon 7 Gen 4', os: 'Android 16, HyperOS 3', network: '5G' },
-      'redmi note 17': { brand: 'Redmi', screen: '6.7 Inches, 1080 x 2400 Pixels', camera: '50MP Dual', front_camera: '8MP', ram: '8GB', storage: '128GB', battery: '7700mAh, 33W', chipset: 'Helio G99', os: 'Android 16, HyperOS', network: '4G LTE' },
-      'samsung galaxy a16': { brand: 'Samsung', screen: '6.7 Inches Super AMOLED', camera: '50MP Triple', front_camera: '13MP', ram: '4GB', storage: '128GB', battery: '5000mAh, 25W', chipset: 'Helio G99', os: 'Android 14, One UI', network: '4G LTE' },
-      'tecno spark 50': { brand: 'Tecno', screen: '6.78 Inches', camera: '50MP Triple', front_camera: '8MP', ram: '4GB', storage: '256GB', battery: '6700mAh, 33W', chipset: 'Helio G88', os: 'Android 15, HiOS', network: '4G LTE' },
-      'oppo a6 pro': { brand: 'Oppo', screen: '6.7 Inches', camera: '50MP Dual', front_camera: '8MP', ram: '8GB', storage: '256GB', battery: '7000mAh, 45W', chipset: 'Snapdragon 6 Gen 1', os: 'Android 15, ColorOS', network: '5G' },
-      'infinix hot 70': { brand: 'Infinix', screen: '6.7 Inches', camera: '50MP Dual', front_camera: '8MP', ram: '6GB', storage: '256GB', battery: '6000mAh, 18W', chipset: 'Helio G88', os: 'Android 14, XOS', network: '4G LTE' },
-      'vivo y19s': { brand: 'Vivo', screen: '6.68 Inches', camera: '50MP Dual', front_camera: '5MP', ram: '6GB', storage: '128GB', battery: '5500mAh, 15W', chipset: 'Unisoc T612', os: 'Android 14, Funtouch', network: '4G LTE' },
-      'realme c100i': { brand: 'Realme', screen: '6.8 Inches, 720 x 1570 Pixels', camera: '8MP', front_camera: '5MP', ram: '4GB LPDDR4X', storage: '128GB', battery: '7000mAh, 15W', chipset: 'Unisoc T612', os: 'Android 16, Realme UI', network: '4G LTE' }
-    };
-
-    const key = name.toLowerCase();
-    for (const [k, v] of Object.entries(knownSpecs)) {
-      if (key.includes(k)) return res.json({ specs: v, source: 'database' });
-    }
-
+    try { const specs = await productAI.lookupSpecs(name); if (specs) return res.json({ specs, source: 'gemini' }); }
+    catch (e) { console.error('[ai-specs]', e.message); }
+    const key = String(name).toLowerCase();
+    for (const [k, v] of Object.entries(KNOWN_SPECS)) if (key.includes(k)) return res.json({ specs: v, source: 'database' });
     res.json({ specs: null, source: 'not-found' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -416,7 +450,7 @@ app.post('/api/admin/ai-specs', async (req, res) => {
 app.post('/api/admin/tiktok-download', async (req, res) => {
   try {
     const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
 
     const { url } = req.body;
     if (!url || !url.includes('tiktok')) return res.status(400).json({ error: 'Invalid TikTok URL' });
@@ -491,47 +525,27 @@ app.post('/api/upload-video', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ==================== GENERATE PRODUCT IMAGE (Cloudflare Workers AI) ====================
+// ==================== GENERATE PRODUCT IMAGE ====================
+// Builds a professional studio-photo prompt from the product automatically (a typed prompt is optional).
 app.post('/api/admin/generate-image', async (req, res) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token || !token.startsWith('admin_')) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const { prompt, name, brand, specs, extra } = req.body || {};
+    if (!prompt && !name) return res.status(400).json({ error: 'Enter the product name first' });
+    const finalPrompt = prompt ? String(prompt).slice(0, 2000) : productAI.imagePrompt({ name, brand, specs, extra });
+    const out = await productAI.image(finalPrompt);
+    res.json({ image: out.image, source: out.source, prompt: finalPrompt });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
-    const { prompt } = req.body;
-    if (!prompt) return res.status(400).json({ error: 'Prompt required' });
-
-    if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
-      return res.status(500).json({ error: 'Cloudflare credentials not configured' });
-    }
-
-    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-    const model = '@cf/black-forest-labs/flux-1-schnell';
-    const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ prompt: prompt })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      return res.status(500).json({ error: data.errors?.[0]?.message || 'Image generation failed' });
-    }
-
-    const base64Image = data.result.image;
-    res.json({ 
-      image: `data:image/jpeg;base64,${base64Image}`,
-      source: 'cloudflare-workers-ai'
-    });
-
-  } catch (e) { 
-    res.status(500).json({ error: e.message }); 
-  }
+// Optional AI clean-up of the shop's own photo (admin sees before/after and chooses)
+app.post('/api/admin/clean-background', async (req, res) => {
+  try {
+    if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
+    const { image } = req.body || {};
+    if (!image) return res.status(400).json({ error: 'Image required' });
+    res.json({ image: await productAI.cleanBackground(String(image)) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ==================== LIVE CHAT + NOTIFICATIONS ====================
@@ -544,12 +558,12 @@ pool.query(`
   CREATE TABLE IF NOT EXISTS notifications (
     id SERIAL PRIMARY KEY, target TEXT NOT NULL DEFAULT 'all', title TEXT DEFAULT '', body TEXT DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW());
-`).catch(e => console.error('chat/notification table error:', e.message));
+  CREATE TABLE IF NOT EXISTS password_resets (phone TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at BIGINT NOT NULL, attempts INT DEFAULT 0);
+  ALTER TABLE users ALTER COLUMN password_hash TYPE TEXT;
+  ALTER TABLE admins ALTER COLUMN password_hash TYPE TEXT;
+`).then(() => flow.init()).catch(e => console.error('chat/notification table error:', e.message));
+flow.mountRoutes();
 
-function isAdminReq(req) {
-  const token = req.headers.authorization?.replace('Bearer ', '');
-  return !!token && token.startsWith('admin_');
-}
 const digits = s => String(s || '').replace(/\D/g, '').slice(-9);          // 0712345678 -> 712345678
 const CHAT_COLS = `id, sender AS "from", text, image_url, (EXTRACT(EPOCH FROM created_at) * 1000)::float8 AS ts`;
 const okImage = u => !u || /^https:\/\/res\.cloudinary\.com\//.test(u);
@@ -560,17 +574,22 @@ app.post('/api/chat/send', async (req, res) => {
     const { chatId, name, phone, text, image } = req.body || {};
     const msg = String(text || '').trim().slice(0, 1000), img = String(image || '');
     if (!chatId || String(chatId).length > 60 || (!msg && !img) || !okImage(img)) return res.status(400).json({ error: 'Invalid message' });
-    await pool.query('INSERT INTO chat_messages (chat_id,name,phone,sender,text,image_url) VALUES ($1,$2,$3,$4,$5,$6)',
-      [String(chatId), String(name || 'Guest').slice(0, 80), String(phone || '').slice(0, 20), 'customer', msg, img]);
-    sendTelegram(`💬 LIVE CHAT\n${name || 'Guest'} ${phone || ''}\n\n${msg || '📷 Photo'}`);
+    await pool.query('INSERT INTO chat_messages (chat_id,name,phone,sender,text,image_url,type,upd) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [String(chatId), String(name || 'Guest').slice(0, 80), String(phone || '').slice(0, 20), 'customer', msg, img, 'text', Date.now()]);
+    sendTelegram(`💬 LIVE CHAT${flow.isDuty() ? ' (ON DUTY)' : ''}\n${name || 'Guest'} ${phone || ''}\n\n${msg || '📷 Photo'}${flow.link()}`);
+    assistant.schedule(String(chatId));
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+// everything that is not the customer's own text: staff/AI replies, order + payment cards, status lines.
+// `updated` carries cards that changed after the client first saw them (paid, prompt sent, hidden...).
 app.get('/api/chat/messages', async (req, res) => {
   try {
-    const r = await pool.query(`SELECT ${CHAT_COLS} FROM chat_messages WHERE chat_id=$1 AND sender='agent' AND id>$2 ORDER BY id LIMIT 100`,
-      [String(req.query.chatId || ''), parseInt(req.query.after) || 0]);
-    res.json({ messages: r.rows });
+    const chatId = String(req.query.chatId || ''), after = parseInt(req.query.after) || 0, since = parseInt(req.query.since) || 0;
+    const r = await pool.query(`SELECT ${flow.MSG_COLS} FROM chat_messages WHERE chat_id=$1 AND sender<>'customer' AND id>$2 ORDER BY id LIMIT 100`, [chatId, after]);
+    let updated = [];
+    if (since) updated = (await pool.query(`SELECT ${flow.MSG_COLS} FROM chat_messages WHERE chat_id=$1 AND sender<>'customer' AND id<=$2 AND upd>$3 AND type<>'text' ORDER BY id LIMIT 50`, [chatId, after, since])).rows;
+    res.json({ messages: r.rows, updated, now: Date.now() });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // site-wide notices (target 'all') + ones sent to this customer's phone
@@ -586,15 +605,19 @@ app.get('/api/notifications', async (req, res) => {
 app.get('/api/admin/chat/threads', async (req, res) => {
   try {
     if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
-    const r = await pool.query(`SELECT DISTINCT ON (chat_id) chat_id AS id, name, phone, text, image_url, sender
-      FROM chat_messages ORDER BY chat_id, id DESC`);
-    res.json({ threads: r.rows.map(x => ({ id: x.id, name: x.name, phone: x.phone, last: { text: x.text || (x.image_url ? '📷 Photo' : ''), from: x.sender } })) });
+    const r = await pool.query(`SELECT t.chat_id AS id, t.text, t.image_url, t.sender, t.type, t.data,
+        COALESCE(NULLIF((SELECT name FROM chat_messages c WHERE c.chat_id=t.chat_id AND c.name<>'' ORDER BY c.id DESC LIMIT 1),''), 'Guest') AS name,
+        COALESCE((SELECT phone FROM chat_messages c WHERE c.chat_id=t.chat_id AND c.phone<>'' ORDER BY c.id DESC LIMIT 1), '') AS phone,
+        EXISTS (SELECT 1 FROM orders o WHERE o.chat_id=t.chat_id AND COALESCE(o.payment_status,'')<>'paid' AND COALESCE(o.status,'')<>'cancelled') AS awaiting
+      FROM (SELECT DISTINCT ON (chat_id) * FROM chat_messages ORDER BY chat_id, id DESC) t ORDER BY t.id DESC LIMIT 200`);
+    const label = x => x.type === 'order' ? '🧾 Order placed' : x.type === 'hashpay' ? '💳 Payment card' : x.type === 'payment' ? '💳 Payment details' : x.type === 'receipt' ? '✅ Deposit received' : x.type === 'status' ? x.text : (x.text || (x.image_url ? '📷 Photo' : ''));
+    res.json({ threads: r.rows.map(x => ({ id: x.id, name: x.name, phone: x.phone, awaiting: x.awaiting, last: { text: label(x), from: x.sender } })) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.get('/api/admin/chat/:id', async (req, res) => {
   try {
     if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
-    const r = await pool.query(`SELECT ${CHAT_COLS} FROM chat_messages WHERE chat_id=$1 ORDER BY id LIMIT 500`, [req.params.id]);
+    const r = await pool.query(`SELECT ${flow.MSG_COLS} FROM chat_messages WHERE chat_id=$1 ORDER BY id LIMIT 500`, [req.params.id]);
     res.json({ messages: r.rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -603,7 +626,8 @@ app.post('/api/admin/chat/:id/reply', async (req, res) => {
     if (!isAdminReq(req)) return res.status(401).json({ error: 'Unauthorized' });
     const msg = String(req.body?.text || '').trim().slice(0, 1000);
     if (!msg) return res.status(400).json({ error: 'text required' });
-    await pool.query('INSERT INTO chat_messages (chat_id,sender,text) VALUES ($1,$2,$3)', [req.params.id, 'agent', msg]);
+    await pool.query('INSERT INTO chat_messages (chat_id,sender,text,type,upd) VALUES ($1,$2,$3,$4,$5)', [req.params.id, 'agent', msg, 'text', Date.now()]);
+    flow.touchHuman(req.params.id); // the AI stays quiet for a while after a person replies
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -614,8 +638,9 @@ app.post('/api/admin/chat/start', async (req, res) => {
     const { phone, name, text } = req.body || {}, d = digits(phone), msg = String(text || '').trim().slice(0, 1000);
     if (d.length < 9 || !msg) return res.status(400).json({ error: 'Phone and message required' });
     const id = 'p' + d;
-    await pool.query('INSERT INTO chat_messages (chat_id,name,phone,sender,text) VALUES ($1,$2,$3,$4,$5)', [id, String(name || '').slice(0, 80), String(phone), 'agent', msg]);
+    await pool.query('INSERT INTO chat_messages (chat_id,name,phone,sender,text,type,upd) VALUES ($1,$2,$3,$4,$5,$6,$7)', [id, String(name || '').slice(0, 80), String(phone), 'agent', msg, 'text', Date.now()]);
     await pool.query('INSERT INTO notifications (target,title,body) VALUES ($1,$2,$3)', [d, 'New message from support', msg.slice(0, 120)]);
+    flow.touchHuman(id);
     res.json({ ok: true, id });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
