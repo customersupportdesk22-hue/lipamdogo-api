@@ -153,7 +153,7 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
   const orderCard = (o, state) => ({
     ref: o.ref, items: parseItems(o).map(i => ({ name: i.name, qty: i.qty, price: i.price })),
     total: Number(o.total_value) || 0, deposit: depositOf(o), balance: Math.max(0, (Number(o.total_value) || 0) - depositOf(o)),
-    name: o.customer_name, phone: localPhone(o.customer_phone) || o.customer_phone, location: o.full_location, status: state || 'awaiting'
+    name: o.customer_name, phone: localPhone(o.customer_phone) || o.customer_phone, location: o.full_location, status: state || 'awaiting', at: o.created_at ? new Date(o.created_at).getTime() : Date.now()
   });
 
   // Prices always come from the database (a customer cannot lower them), with the running flash sale applied like the shop page does.

@@ -24,15 +24,15 @@ app.use(express.json({ limit: '25mb' }));
 
 // ==================== FRONTEND PAGES ====================
 // These files are stored in the repository root alongside server.js.
-app.get('/', (req, res) => {
+app.get(['/', '/index.html'], (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-app.get('/admin', (req, res) => {
+app.get(['/admin', '/admin.html'], (req, res) => {
   res.sendFile(path.join(__dirname, 'admin.html'));
 });
 
-app.get('/admin-chat', (req, res) => {
+app.get(['/admin-chat', '/admin-chat.html'], (req, res) => {
   res.sendFile(path.join(__dirname, 'admin-chat.html'));
 });
 
