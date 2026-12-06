@@ -5568,6 +5568,17 @@ function cardHtml(m){
   return on?'<div class="lc-h"><span class="lc-live"></span>Sharing your live location</div><div class="pc-note">Keep this chat open so we can follow your position. <button class="pc-cp" data-role="locstop">Stop sharing</button></div>':'<div class="lc-h">📍 Location shared</div><div class="pc-note">Sharing has stopped.</div>';}
  return '';
 }
+function richText(t,cust){
+ var wrap=document.createElement('div');wrap.className='rt-body';
+ t=String(t||'').replace(/\r/g,'');
+ if(cust){wrap.textContent=t;wrap.style.whiteSpace='pre-wrap';return wrap;}
+ if(!/^[ \t]*[-\u2022*][ \t]+\S/m.test(t)){var mm=t.match(/\s[-\u2022*]\s+(?=[A-Z0-9"'(])/g);if(mm&&mm.length>=2)t=t.replace(/[ \t]+[-\u2022*][ \t]+(?=[A-Z0-9"'(])/g,'\n\u2022 ');}
+ function bold(parent,str){str.split(/(\*\*[^*]+\*\*)/).forEach(function(part){if(!part)return;if(/^\*\*[^*]+\*\*$/.test(part)){var b=document.createElement('strong');b.textContent=part.slice(2,-2);parent.appendChild(b);}else parent.appendChild(document.createTextNode(part));});}
+ var ul=null;
+ t.split('\n').forEach(function(l){var m=/^\s*[\u2022\-*]\s+(.*)$/.exec(l);
+  if(m){if(!ul){ul=document.createElement('ul');ul.className='ai-ul';wrap.appendChild(ul);}var li=document.createElement('li');bold(li,m[1]);ul.appendChild(li);}
+  else{ul=null;if(!l.trim())return;var p=document.createElement('div');p.className='ai-p';bold(p,l.trim());wrap.appendChild(p);}});
+ return wrap;}
 function build(m){
  var d=document.createElement('div');
  if(['order','hashpay','payment','receipt','locreq','location'].indexOf(m.type)>-1){
@@ -5578,7 +5589,7 @@ function build(m){
  d.className='m '+(m.from==='customer'?'me':'them');
  if(m.ai){var b=el('span','ai','Assistant');d.appendChild(b);d.appendChild(document.createElement('br'));}
  if(m.image_url){var a=document.createElement('a');a.href=m.image_url;a.target='_blank';var im=document.createElement('img');im.src=m.image_url;im.style.cssText='max-width:100%;border-radius:10px;display:block;margin-bottom:4px';a.appendChild(im);d.appendChild(a);}
- if(m.text){var s=document.createElement('span');s.textContent=m.text;d.appendChild(s);}
+ if(m.text){d.appendChild(richText(m.text,m.from==='customer'));}
  if(m.liked&&m.from!=='customer'){var h=document.createElement('span');h.className='lk';h.textContent='♥';d.appendChild(h);}
  d.dataset.mid=m.id;d.appendChild(timeSmall(m.ts));
  var ac=document.createElement('div');ac.className='macts';ac.innerHTML=(m.from==='customer'?'':'<button data-role="like">'+(m.liked?'♥ Liked':'♡ Like')+'</button>')+'<button data-role="del">🗑 Delete</button>';d.appendChild(ac);
@@ -5824,6 +5835,35 @@ body{background:var(--bg);color:var(--text)}
 .fs-cd-pp{margin:8px 0;font-size:13px;padding:8px 10px;text-align:left}
 .pp-code{margin:6px 0 4px;font-size:12.5px;color:#607d8b}
 .pp-code b{color:#1565c0;font-weight:800;letter-spacing:.3px}
+
+/* professional AI / agent message text */
+#chatPage .m .rt-body{line-height:1.5}
+#chatPage .m .ai-p{margin:0 0 7px}
+#chatPage .m .ai-p:last-child{margin-bottom:0}
+#chatPage .m .ai-ul{margin:2px 0 8px;padding-left:19px}
+#chatPage .m .ai-ul:last-child{margin-bottom:0}
+#chatPage .m .ai-ul li{margin:4px 0;padding-left:2px}
+#chatPage .m .ai-ul li::marker{color:#1976d2}
+#chatPage .m .ai-ul li strong,#chatPage .m .ai-p strong{color:#0d2f57}
+#chatPage .m .ai{margin-bottom:6px}
+/* no page flash behind the chat while the keyboard opens */
+body.chat-open{background:#f5f5f5!important}
+body.chat-open>*:not(#chatPage):not(script):not(style){visibility:hidden!important}
+#chatPage{overscroll-behavior:contain}
+#chatPage .msgs{overscroll-behavior:contain}
 </style>
+<script>
+// keep the chat locked to the visible area while the keyboard opens (no flash of the page behind)
+(function(){var p=document.getElementById('chatPage');if(!p)return;
+ var vm=document.querySelector('meta[name=viewport]'),vm0=vm?vm.getAttribute('content'):'';
+ function sync(){var on=p.classList.contains('show');document.body.classList.toggle('chat-open',on);
+  if(vm)vm.setAttribute('content',on?vm0+', interactive-widget=resizes-content':vm0);
+  if(on){window.scrollTo(0,0);fitChat();}}
+ new MutationObserver(sync).observe(p,{attributes:true,attributeFilter:['class']});sync();
+ function follow(){var t0=Date.now();(function f(){fitChat();window.scrollTo(0,0);if(Date.now()-t0<700)requestAnimationFrame(f);})();}
+ var i=document.getElementById('cpInput');
+ if(i){i.addEventListener('focus',follow);i.addEventListener('blur',function(){setTimeout(fitChat,120);});}
+})();
+</script>
 </body>
 </html>
