@@ -5292,6 +5292,8 @@ async function noteCheck(){try{var u=cpUser(),r=await fetch(API_BASE+'/api/notif
 function noteClose(go){var b=document.getElementById('noteBar');NB.seen=Number(b.dataset.id)||NB.seen;localStorage.setItem('lmd_note_seen',NB.seen);b.style.display='none';if(go&&b.dataset.chat)openChatPage();}
 noteCheck();setInterval(noteCheck,30000);
 // ===== reviews, likes, stars, flash sale, advert slideshow =====
+// Shared customer identity used by checkout and order creation (not product reviews).
+function whoAmI(){var u=cpUser();return u.phone?'p'+cpDigits(u.phone):(localStorage.getItem('lmd_chat_id')||CP.id)}
 var FL=null,SLIDES=[];
 function esc3(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function pcode(id){return 'LMD-'+String(id).padStart(4,'0')}
