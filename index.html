@@ -3524,6 +3524,21 @@ function openCategoryPage(category) {
 }
 
 // ==================== OPEN PRODUCT PAGE ====================
+function lmdEscapeHtml(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function lmdProductRows(items,rowClass){
+ return items.filter(function(item){
+  var value=item[1]==null?'':String(item[1]).trim();
+  return value&&!/^(?:-|—|–|n\/a|na|none|null|undefined)$/i.test(value);
+ }).map(function(item){
+  return '<div class="'+(rowClass||'row')+'"><strong>'+lmdEscapeHtml(item[0])+'</strong><span>'+lmdEscapeHtml(String(item[1]).trim())+'</span></div>';
+ }).join('');
+}
+function lmdSetProductSection(id,html){
+ var el=document.getElementById(id);if(!el)return;
+ el.innerHTML=html;el.style.display=html?'':'none';
+ var title=el.previousElementSibling;
+ if(title&&title.classList.contains('pp-section-title'))title.style.display=html?'':'none';
+}
 function openProductPage(id) {
   let p = PHONES.find(x => x.id === id) || TVS.find(x => x.id === id);
   if (!p) {
@@ -3576,56 +3591,31 @@ function openProductPage(id) {
   renderGallery();
   renderThumbs();
 
-  document.getElementById('ppSpecsList').innerHTML = `
-    <div class="row"><strong>Display</strong><span>${p.screen || '—'}</span></div>
-    <div class="row"><strong>Camera</strong><span>${p.camera || '—'}</span></div>
-    <div class="row"><strong>Front</strong><span>${p.front || '—'}</span></div>
-    <div class="row"><strong>Storage</strong><span>${p.storage || '—'}</span></div>
-    <div class="row"><strong>RAM</strong><span>${p.ram || '—'}</span></div>
-    <div class="row"><strong>Chipset</strong><span>${p.chipset || '—'}</span></div>
-    <div class="row"><strong>Software</strong><span>${p.os || '—'}</span></div>
-  `;
+  var basicRows=lmdProductRows([
+    ['Display',p.screen],['Camera',p.camera],['Front',p.front_camera||p.front],
+    ['Storage',p.storage],['RAM',p.ram],['Chipset',p.chipset],['Software',p.os]
+  ]);
+  var basicEl=document.getElementById('ppSpecsList');
+  basicEl.innerHTML=basicRows;basicEl.style.display=basicRows?'':'none';
 
-  document.getElementById('ppDescription').innerHTML = `
-    <strong>${p.name}</strong> is available on Lipa Mdogo Mdogo at a flexible deposit and easy installments for up to 6 months. Free delivery countrywide. Device protection included.
-  `;
+  var desc=String(p.description||'').trim();
+  document.getElementById('ppDescription').textContent=desc;
+  document.getElementById('descAccordion').style.display=desc?'':'none';
 
-  const isTv = p.name.toLowerCase().includes('tv') || p.name.toLowerCase().includes('smart tv');
-  const isNonCamera = ['Televisions', 'Washing Machines', 'Fridges', 'Woofers', 'Home Theatres', 'Pocket WiFi'].includes(p.brand);
-  if (!isTv && !isNonCamera) {
-    document.getElementById('camSection').style.display = 'block';
-    document.getElementById('camHead').textContent = 'CAMERA & IMAGING';
-    document.getElementById('camBody').innerHTML = `
-      <div class="cam-row">
-        <strong>Main Camera System</strong>
-        <div class="cam-val">${p.camera || '—'}</div>
-      </div>
-      <div class="cam-row">
-        <strong>Main Camera Features</strong>
-        <div class="cam-val">Auto Focus · Night mode · Portrait mode · Panorama</div>
-      </div>
-      <div class="cam-row">
-        <strong>Front Camera</strong>
-        <div class="cam-val">${p.front || '—'}</div>
-      </div>
-      <div class="cam-row">
-        <strong>Video Recording</strong>
-        <div class="cam-val">1080p @ 30fps · Time-lapse · Dual-view video</div>
-      </div>
-    `;
-  } else {
-    document.getElementById('camSection').style.display = 'none';
-  }
+  var cameraRows=lmdProductRows([
+    ['Main Camera System',p.camera],['Front Camera',p.front_camera||p.front]
+  ],'cam-row');
+  document.getElementById('camHead').textContent='CAMERA & IMAGING';
+  document.getElementById('camBody').innerHTML=cameraRows;
+  document.getElementById('camSection').style.display=cameraRows?'':'none';
 
-  document.getElementById('ppSpecsFull').innerHTML = `
-    <div class="row"><strong>Brand</strong><span>${p.brand}</span></div>
-    <div class="row"><strong>Display</strong><span>${p.screen || '—'}</span></div>
-    <div class="row"><strong>Camera</strong><span>${p.camera || '—'}</span></div>
-    <div class="row"><strong>RAM</strong><span>${p.ram || '—'}</span></div>
-    <div class="row"><strong>Storage</strong><span>${p.storage || '—'}</span></div>
-    <div class="row"><strong>Battery</strong><span>${p.battery || '—'}</span></div>
-    <div class="row"><strong>Operating System</strong><span>${p.os || '—'}</span></div>
-  `;
+  var fullRows=lmdProductRows([
+    ['Brand',p.brand],['Display',p.screen],['Camera',p.camera],
+    ['Front Camera',p.front_camera||p.front],['RAM',p.ram],['Storage',p.storage],
+    ['Chipset',p.chipset],['Battery',p.battery],['Operating System',p.os],
+    ['Network',p.network],['Colours',p.colours]
+  ]);
+  lmdSetProductSection('ppSpecsFull',fullRows);
 
   recalcPlan();
 
@@ -5230,10 +5220,11 @@ openProductPage=function(id){
  var prot=document.querySelector('.lmd-plan-head .protect');if(prot)prot.textContent=phone?'Device Protection included':'Free 24hrs delivery';
  var tt=[].filter.call(document.querySelectorAll('#productPage .pp-section-title'),function(e){return /Trending/.test(e.textContent)})[0];
  if(phone){if(tt)tt.textContent='Trending Smartphones';return;}
- var c=CATX[k],rows=c.spec(p.name||'',p).map(function(r){return '<div class="row"><strong>'+r[0]+'</strong><span>'+r[1]+'</span></div>'}).join('');
- document.getElementById('ppSpecsList').innerHTML=rows;
- document.getElementById('ppSpecsFull').innerHTML='<div class="row"><strong>Category</strong><span>'+k+'</span></div>'+rows+c.feat.map(function(f){return '<div class="row"><strong>Feature</strong><span>'+f+'</span></div>'}).join('');
- document.getElementById('ppDescription').innerHTML='<strong>'+p.name+'</strong> — '+(p.description||c.desc);
+ var rows=lmdProductRows([['Display',p.screen],['Camera',p.camera],['Front Camera',p.front_camera||p.front],['Storage',p.storage],['RAM',p.ram],['Chipset',p.chipset],['Battery',p.battery],['Software',p.os],['Network',p.network],['Colours',p.colours]]);
+ var list=document.getElementById('ppSpecsList');list.innerHTML=rows;list.style.display=rows?'':'none';
+ var full=lmdProductRows([['Brand',p.brand],['Category',p.category||k],['Display',p.screen],['Camera',p.camera],['Front Camera',p.front_camera||p.front],['Storage',p.storage],['RAM',p.ram],['Chipset',p.chipset],['Battery',p.battery],['Software',p.os],['Network',p.network],['Colours',p.colours]]);
+ lmdSetProductSection('ppSpecsFull',full);
+ var desc=String(p.description||'').trim();document.getElementById('ppDescription').textContent=desc;document.getElementById('descAccordion').style.display=desc?'':'none';
  document.getElementById('camSection').style.display='none';
  if(tt)tt.textContent='More '+k;
  var more=(CATEGORIES[k]||[]).filter(function(x){return x.id!==p.id}).slice(0,6);
