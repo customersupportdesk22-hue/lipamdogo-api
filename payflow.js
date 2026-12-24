@@ -488,14 +488,17 @@ module.exports = function createPayflow({ pool, app, express, sendTelegram, isAd
     app.post('/api/chat/paid', async (req, res) => {
       try {
         const { chatId, ref } = req.body || {};
+        const confirmationMessage = String((req.body || {}).confirmationMessage || '').trim();
+        if (confirmationMessage.length < 10) return res.status(400).json({ error: 'Please paste your full M-Pesa confirmation message.' });
+        if (confirmationMessage.length > 1000) return res.status(400).json({ error: 'The confirmation message is too long. Please paste the M-Pesa SMS only.' });
         const order = await getOrder(ref);
         if (!order || order.chat_id !== String(chatId || '')) return res.status(404).json({ error: 'Order not found.' });
         if (order.payment_status === 'paid') return res.json({ ok: true });
-        await pool.query('UPDATE orders SET paid_claimed=true WHERE ref=$1', [order.ref]);
+        await pool.query('UPDATE orders SET paid_claimed=true, manual_req=$2::jsonb WHERE ref=$1', [order.ref, JSON.stringify({ confirmationMessage, at: Date.now() })]);
         await patchCard(order.chat_id, 'payment', order.ref, { state: 'claimed' });
         await status(order.chat_id, 'Thank you. We have received your notice and are verifying your payment. Your order will be confirmed shortly.');
         await touchHuman(order.chat_id);
-        await tg('🙋 CUSTOMER SAYS THEY HAVE PAID\n' + order.customer_name + ' (' + order.customer_phone + ')\nOrder: ' + order.ref + '\nAmount: ' + kes(depositOf(order)) + '\nPlease verify the M-Pesa payment and tap "Mark paid" in the chat admin.' + link());
+        await tg('🙋 CUSTOMER SUBMITTED M-PESA CONFIRMATION\n' + order.customer_name + ' (' + order.customer_phone + ')\nOrder: ' + order.ref + '\nAmount expected: ' + kes(depositOf(order)) + '\n\nCUSTOMER SMS:\n' + confirmationMessage + '\n\nPlease verify the transaction in the M-Pesa statement before tapping "Mark paid" in chat admin.' + link());
         res.json({ ok: true });
       } catch (e) { fail(res, e); }
     });
