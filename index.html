@@ -268,6 +268,25 @@
   .add-cart-btn:active { transform: scale(0.98); }
   .add-cart-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
 </style><style>
+  #lmdCartGuideBar{display:none;position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:210;background:#fff;border:1px solid #dce7f2;border-radius:16px;padding:11px 12px;box-shadow:0 5px 24px rgba(10,35,70,.2);align-items:center;gap:10px}
+  #lmdCartGuideBar.show{display:flex}
+  #lmdCartGuideBar .lmd-cg-info{min-width:0;flex:1}
+  #lmdCartGuideBar .lmd-cg-title{font-size:13px;font-weight:800;color:#172b4d}
+  #lmdCartGuideBar .lmd-cg-sub{font-size:12px;color:#64748b;margin-top:3px}
+  #lmdCartGuideBar button{border:0;border-radius:11px;background:#1675ce;color:#fff;font-weight:900;font-size:13px;padding:14px 13px;min-height:48px;white-space:nowrap}
+  #lmdCartAddedGuide{display:none;position:fixed;inset:0;z-index:4000;background:rgba(10,24,45,.62);align-items:center;justify-content:center;padding:18px}
+  #lmdCartAddedGuide.show{display:flex}
+  #lmdCartAddedGuide .lmd-cg-card{width:100%;max-width:420px;background:#fff;border-radius:20px;padding:24px 20px;text-align:center;box-shadow:0 14px 45px rgba(0,0,0,.25)}
+  #lmdCartAddedGuide .lmd-cg-check{width:58px;height:58px;border-radius:50%;background:#e8f7ee;color:#16834a;font-size:34px;font-weight:900;display:flex;align-items:center;justify-content:center;margin:0 auto 12px}
+  #lmdCartAddedGuide h3{font-size:21px;line-height:1.3;color:#172b4d;margin:0 0 8px}
+  #lmdCartAddedGuide p{font-size:14px;line-height:1.55;color:#5d6b7b;margin:0 0 16px}
+  #lmdCartAddedGuide .lmd-cg-product{font-weight:800;color:#172b4d;margin-bottom:7px}
+  #lmdCartAddedGuide .lmd-cg-deposit{font-size:20px;font-weight:900;color:#16834a;margin-bottom:18px}
+  #lmdCartAddedGuide .lmd-cg-primary,#lmdCartAddedGuide .lmd-cg-secondary{width:100%;min-height:52px;border-radius:12px;font-size:16px;font-weight:900;cursor:pointer}
+  #lmdCartAddedGuide .lmd-cg-primary{border:0;background:#1675ce;color:#fff;margin-bottom:10px}
+  #lmdCartAddedGuide .lmd-cg-secondary{border:1px solid #d7e0e9;background:#fff;color:#334155}
+  @media(min-width:640px){#lmdCartGuideBar{left:auto;right:24px;bottom:20px;width:390px}}
+</style><style>
   .checkout-overlay {
     position: fixed; inset: 0;
     background: rgba(0, 0, 0, 0.55);
@@ -2197,6 +2216,22 @@
   © Lipa Mdogo Mdogo Center, 2026
 </div>
 
+<div id="lmdCartGuideBar" aria-live="polite">
+  <div class="lmd-cg-info"><div class="lmd-cg-title" id="lmdCartGuideTitle">Your cart is ready</div><div class="lmd-cg-sub" id="lmdCartGuideSub">Tap to continue your order</div></div>
+  <button type="button" onclick="openCart()">CONTINUE →</button>
+</div>
+<div id="lmdCartAddedGuide" role="dialog" aria-modal="true" aria-labelledby="lmdCartAddedTitle">
+  <div class="lmd-cg-card">
+    <div class="lmd-cg-check">✓</div>
+    <h3 id="lmdCartAddedTitle">Added to your cart!</h3>
+    <p>Your product is saved in the cart. Tap the button below and we will guide you through placing your order.</p>
+    <div class="lmd-cg-product" id="lmdCartAddedProduct"></div>
+    <div class="lmd-cg-deposit" id="lmdCartAddedDeposit"></div>
+    <button type="button" class="lmd-cg-primary" onclick="closeCartAddedGuide();openCart()">PROCEED TO ORDER →</button>
+    <button type="button" class="lmd-cg-secondary" onclick="closeCartAddedGuide()">Continue Shopping</button>
+  </div>
+</div>
+
 <nav class="bottom-nav">
   <div class="nav-item" onclick="openPanel('filterPanel')">
     <div class="nav-icon">
@@ -3900,23 +3935,20 @@ function addToCart(product, qty) {
   if (existing) existing.qty += qty;
   else cart.push({ id: product.id, name: product.name, price: product.price, deposit: product.deposit, daily: product.daily, img: product.img, brand: product.brand, qty: qty });
   saveCart(cart);
-  showCartToast();
+  showCartToast(product);
 }
 
-function showCartToast() {
-  const toast = document.createElement('div');
-  toast.style.cssText = 'position:fixed;bottom:100px;left:50%;transform:translateX(-50%) translateY(20px);background:#212121;color:white;padding:12px 22px;border-radius:30px;font-size:13.5px;font-weight:700;z-index:9999;opacity:0;transition:all 0.3s;box-shadow:0 6px 20px rgba(0,0,0,0.25);max-width:90vw;text-align:center;';
-  toast.textContent = '✓ Added to cart';
-  document.body.appendChild(toast);
-  requestAnimationFrame(() => {
-    toast.style.opacity = '1';
-    toast.style.transform = 'translateX(-50%) translateY(0)';
-  });
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transform = 'translateX(-50%) translateY(20px)';
-    setTimeout(() => toast.remove(), 300);
-  }, 1800);
+function closeCartAddedGuide() {
+  const guide=document.getElementById('lmdCartAddedGuide');
+  if(guide)guide.classList.remove('show');
+}
+function showCartToast(product) {
+  const guide=document.getElementById('lmdCartAddedGuide');
+  const name=document.getElementById('lmdCartAddedProduct');
+  const deposit=document.getElementById('lmdCartAddedDeposit');
+  if(name)name.textContent=product&&product.name?product.name:'Your selected product';
+  if(deposit)deposit.textContent='Deposit: KSh '+Number(product&&product.deposit||0).toLocaleString();
+  if(guide)guide.classList.add('show');
 }
 
 function addCurrentProductToCart() {
@@ -3949,6 +3981,15 @@ function updateCartCount() {
     b.textContent = totalItems;
     b.style.display = totalItems > 0 ? 'inline-block' : 'none';
   });
+  const guideBar=document.getElementById('lmdCartGuideBar');
+  const guideTitle=document.getElementById('lmdCartGuideTitle');
+  const guideSub=document.getElementById('lmdCartGuideSub');
+  if(guideBar){
+    guideBar.classList.toggle('show',totalItems>0);
+    if(guideTitle)guideTitle.textContent=totalItems+' item'+(totalItems===1?'':'s')+' in your cart';
+    const totalDeposit=cart.reduce((sum,item)=>sum+(Number(item.deposit)||0)*(Number(item.qty)||1),0);
+    if(guideSub)guideSub.textContent='Deposit total: KSh '+totalDeposit.toLocaleString()+' · Tap to order';
+  }
 }
 
 function renderCart() {
