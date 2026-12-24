@@ -787,6 +787,23 @@
         </button>
       </div>
 
+      <div id="globalPaySettings" style="margin-top:22px;padding-top:18px;border-top:1px solid #e5e7eb;">
+        <h3 style="font-size:15px;font-weight:800;margin-bottom:12px;">💳 Global Payment Settings</h3>
+        <div class="form-field"><label>Payment mode</label>
+          <select id="gpsMode"><option value="automatic">Automatic — show Paybill/Till details</option><option value="admin">Admin handles payment</option><option value="stk_auto">Automatic STK prompt</option><option value="stk">Staff-assisted STK</option></select>
+        </div>
+        <div class="form-field"><label>Payment method</label>
+          <select id="gpsType" onchange="toggleGlobalPayFields()"><option value="paybill">M-Pesa Paybill</option><option value="till">Buy Goods Till</option><option value="phone">M-Pesa phone number</option></select>
+        </div>
+        <div class="form-field"><label id="gpsNumberLabel">Paybill number</label><input type="text" id="gpsNumber" inputmode="numeric" placeholder="Enter Paybill / Till / phone number"></div>
+        <div class="form-field" id="gpsAccountWrap"><label>Account number</label><input type="text" id="gpsAccount" placeholder="Enter account number"></div>
+        <div class="form-field"><label>Account name</label><input type="text" id="gpsAccountName" placeholder="Business / account name"></div>
+        <label style="display:flex;align-items:center;gap:9px;margin:10px 0;font-size:13px;"><input type="checkbox" id="gpsShowName" checked> Show account name to customers</label>
+        <label style="display:flex;align-items:center;gap:9px;margin:10px 0;font-size:13px;"><input type="checkbox" id="gpsShowNotice" checked> Show payment instructions to customers</label>
+        <button class="btn-save" style="width:100%;padding:13px;border-radius:9px;border:none;font-weight:800;font-size:13.5px;" onclick="saveGlobalPaySettings()">💾 Save Global Payment Settings</button>
+        <div id="gpsStatus" style="font-size:12px;color:#64748b;margin-top:8px;"></div>
+      </div>
+
       <div style="margin-top:22px;padding-top:18px;border-top:1px solid #e5e7eb;">
         <h3 style="font-size:14px;font-weight:800;margin-bottom:12px;">⚠️ Danger Zone</h3>
         <button class="btn-cancel" style="width:100%;padding:14px;border-radius:10px;border:none;font-weight:800;font-size:14px;background:#fee2e2;color:#dc2626;" onclick="clearAdminCache()">
@@ -2370,6 +2387,50 @@ function loadSiteContact() {
   if (wa) wa.value = c.whatsapp || '0769-798-473';
   if (of) of.value = c.office || '0769-798-473';
   if (em) em.value = c.email || 'info@lipamdogomdogo.com';
+  loadGlobalPaySettings();
+}
+
+function toggleGlobalPayFields() {
+  const type = document.getElementById('gpsType').value;
+  document.getElementById('gpsNumberLabel').textContent = type === 'till' ? 'Till number' : type === 'phone' ? 'M-Pesa phone number' : 'Paybill number';
+  document.getElementById('gpsAccountWrap').style.display = type === 'paybill' ? '' : 'none';
+}
+
+async function loadGlobalPaySettings() {
+  try {
+    const p = await api('/api/admin/pay-settings');
+    document.getElementById('gpsMode').value = p.paymentMode || 'admin';
+    document.getElementById('gpsType').value = p.type || 'paybill';
+    document.getElementById('gpsNumber').value = p.number || '';
+    document.getElementById('gpsAccount').value = p.account || '';
+    document.getElementById('gpsAccountName').value = p.accountName || '';
+    document.getElementById('gpsShowName').checked = p.showAccountName !== false;
+    document.getElementById('gpsShowNotice').checked = p.showPaymentNotice !== false;
+    toggleGlobalPayFields();
+    document.getElementById('gpsStatus').textContent = 'Current settings loaded.';
+  } catch (e) {
+    document.getElementById('gpsStatus').textContent = 'Could not load payment settings: ' + e.message;
+  }
+}
+
+async function saveGlobalPaySettings() {
+  const payload = {
+    paymentMode: document.getElementById('gpsMode').value,
+    type: document.getElementById('gpsType').value,
+    number: document.getElementById('gpsNumber').value.trim(),
+    account: document.getElementById('gpsAccount').value.trim(),
+    accountName: document.getElementById('gpsAccountName').value.trim(),
+    showAccountName: document.getElementById('gpsShowName').checked,
+    showPaymentNotice: document.getElementById('gpsShowNotice').checked
+  };
+  try {
+    await api('/api/admin/pay-settings', { method: 'PUT', body: JSON.stringify(payload) });
+    toast('✅ Global payment settings saved');
+    document.getElementById('gpsStatus').textContent = 'Saved. New and pending payment cards will use the updated settings.';
+  } catch (e) {
+    toast('Failed to save payment settings: ' + e.message, true);
+    document.getElementById('gpsStatus').textContent = 'Save failed: ' + e.message;
+  }
 }
 
 function saveSiteContact() {
