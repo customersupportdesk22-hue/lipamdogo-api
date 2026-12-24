@@ -5351,6 +5351,7 @@ openProductPage=function(id){_opp3(id);
 .pc-ok{background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;border-radius:10px;padding:10px;font-size:14px;font-weight:700}
 .pc-note{font-size:12px;color:#607d8b;margin-top:6px}
 .pc-cp{border:1px solid #cfd8dc;background:#f5f7fa;border-radius:8px;padding:3px 9px;font-size:12px;margin-left:6px}
+.pc-confirm-label{display:block;margin-top:12px;font-size:12px;font-weight:800;color:#16823b}.pc-confirm{width:100%;min-height:92px;box-sizing:border-box;margin-top:6px;padding:10px 11px;border:1px solid #cbd5d1;border-radius:10px;background:#fff;color:#18344b;font:14px/1.45 inherit;resize:vertical}.pc-confirm:focus{outline:2px solid rgba(25,118,210,.2);border-color:#1976d2}.pc-confirm-help{font-size:11.5px;color:#607d8b;margin:4px 0 8px}
 /* professional chat: attach button, receipt, loader */
 #chatPage .cp-attach{width:44px;height:44px;flex:none;border-radius:50%;background:#eef2f7;color:#1565c0;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s}
 #chatPage .cp-attach:active{background:#dbe6f5}
@@ -5541,7 +5542,7 @@ function cardHtml(m){
   var payNumber=isPb&&/^\d{6}$/.test(num)?'<div class="pc-pb"><div style="font-size:12px;font-weight:800;color:#16823b;margin-bottom:7px">PAYBILL NUMBER</div><div style="display:flex;gap:7px;justify-content:center;margin:6px 0 10px">'+num.split('').map(function(n){return '<span style="width:38px;height:44px;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid #cbd5d1;border-radius:7px;font-size:22px;font-weight:900;color:#16823b">'+n+'</span>'}).join('')+'</div><div style="text-align:center"><button class="pc-cp" data-copy="'+X(num)+'">Copy Paybill number</button></div></div>':'<div class="pc-row"><span>'+X(d.accountLabel)+'</span><b>'+X(num)+' <button class="pc-cp" data-copy="'+X(num)+'">Copy</button></b></div>';
   return '<div class="pc-top"><span> LIPA NA M-PESA</span><i>'+(ps==='wait'?'CHECKING':'PAYBILL')+'</i></div><div class="pc-bd"><div style="font-weight:800;color:#16823b;font-size:13px;margin-bottom:4px">Safaricom M-Pesa payment</div><div class="pc-big">'+K(d.amount)+'</div>'+payNumber+acc+
    (d.showAccountName&&d.name?'<div class="pc-row"><span>Account name</span><b>'+X(d.name)+'</b></div>':'')+
-   (ps==='wait'?'<div class="pc-wait" style="margin-top:8px">Thank you. We are verifying your payment…</div>':'<button class="pc-btn alt" data-role="paid" style="margin-top:8px">I have paid</button>')+
+   (ps==='wait'?'<div class="pc-wait" style="margin-top:8px">Thank you. We have received your M-Pesa confirmation message and are verifying your payment…</div>':'<label class="pc-confirm-label" for="mpesa-confirm-'+X(d.ref)+'">PASTE M-PESA CONFIRMATION MESSAGE</label><textarea class="pc-confirm" id="mpesa-confirm-'+X(d.ref)+'" data-role="confirmation" maxlength="1000" placeholder="Paste the full M-Pesa confirmation SMS here..."></textarea><div class="pc-confirm-help">Include the transaction code, amount and recipient details. Do not enter your M-Pesa PIN.</div><button class="pc-btn alt" data-role="paid" style="margin-top:8px">I have paid</button>')+
    (d.showPaymentNotice?'<div class="pc-note">Open M-Pesa → Lipa na M-PESA → Paybill. Enter the Paybill number and account number above, confirm the amount, then tap "I have paid".</div>':'')+'</div>';}
  if(m.type==='receipt')return '<div class="rc-top"><div><div class="rc-brand">LIPA MDOGO MDOGO</div><div class="rc-title">Payment Receipt</div></div><span class="rc-pill ok">PAID</span></div>'+
   '<div class="rc-body"><div class="rc-meta"><span>Order no.</span><b>'+X(d.ref)+'</b></div><div class="rc-meta"><span>Date</span><b>'+fdate(m.ts)+'</b></div>'+(d.receipt?'<div class="rc-meta"><span>M-Pesa code</span><b>'+X(d.receipt)+'</b></div>':'')+
@@ -5673,7 +5674,7 @@ document.addEventListener('click',async function(e){
  var btn=t.closest('[data-role=pay],[data-role=paid]');
  if(!btn){var b2=t.closest('#cpMsgs .m.me,#cpMsgs .m.them');if(b2&&!t.closest('a,button,input')&&b2.dataset.mid&&!isNaN(b2.dataset.mid)){var was=b2.classList.contains('sel');[].forEach.call(document.querySelectorAll('#cpMsgs .m.sel'),function(n){n.classList.remove('sel')});if(!was)b2.classList.add('sel');}return;}
  var cardEl=btn.closest('.m.card'),id=Object.keys(CP.cards).filter(function(k){return CP.cards[k].el===cardEl})[0];if(!id)return;
- var d=CP.cards[id].m.data||{},isPay=btn.getAttribute('data-role')==='pay',oldTxt=btn.textContent;btn.disabled=true;
+ var d=CP.cards[id].m.data||{},isPay=btn.getAttribute('data-role')==='pay',oldTxt=btn.textContent;var confirmation=(cardEl.querySelector('[data-role=confirmation]')||{}).value||'';if(!isPay&&confirmation.trim().length<10){sysMsg('Please paste the full M-Pesa confirmation message before submitting.');return;}btn.disabled=true;
  // the card turns to the attention colour the moment the customer taps Pay
  if(isPay){cardEl.classList.remove('ps-idle');cardEl.classList.add('ps-wait');btn.textContent='Sending request…';}
  var revert=function(){btn.disabled=false;btn.textContent=oldTxt;cardEl.classList.remove('ps-wait');cardEl.classList.add('ps-idle');};
@@ -5682,7 +5683,7 @@ document.addEventListener('click',async function(e){
   if(isPay){
    var phone=(cardEl.querySelector('[data-role=phone]')||{}).value||'';
    res=await fetch(API_BASE+'/api/chat/hashpay/pay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chatId:CP.id,ref:d.ref,phone:phone})});
-  }else res=await fetch(API_BASE+'/api/chat/paid',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chatId:CP.id,ref:d.ref})});
+  }else res=await fetch(API_BASE+'/api/chat/paid',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chatId:CP.id,ref:d.ref,confirmationMessage:confirmation.trim()})});
   j=await res.json().catch(function(){return{}});
   if(!res.ok||j.error){cpAdd({id:'e'+Date.now(),type:'status',from:'agent',text:j.error||'Something went wrong. Please try again.',data:{kind:'failed'},ts:Date.now()});revert();}
   else if(isPay&&j.ok===false){revert();} // the server already posted its own explanation in the chat
