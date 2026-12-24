@@ -5627,7 +5627,7 @@ openChatPage=function(opts){
  CP.timer=setInterval(function(){cpPoll()},2000);fitChat();
  if(CP.fromOrder){var q=0,fast=setInterval(function(){cpPoll();if(++q>=8||!document.getElementById('chatPage').classList.contains('show'))clearInterval(fast)},700);}
 };
-function sysMsg(text){cpAdd({id:'e'+Date.now(),type:'status',from:'agent',text:text,data:{kind:'failed'},ts:Date.now()});}
+function sysMsg(text){var box=document.getElementById('cpMsgs'),old=box&&box.querySelector('.m.st[data-local-validation="1"]');if(old){old.textContent=text;box.scrollTop=box.scrollHeight;return;}var m={id:'e'+Date.now(),type:'status',from:'agent',text:text,data:{kind:'failed'},ts:Date.now()},d=build(m);d.dataset.localValidation='1';box.appendChild(d);box.scrollTop=box.scrollHeight;}
 function post(path,body){return fetch(API_BASE+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return{}})});}
 function locStop(notify){var id=LOC.id;if(LOC.watch!=null&&navigator.geolocation)navigator.geolocation.clearWatch(LOC.watch);clearInterval(LOC.beat);clearTimeout(LOC.timer);LOC.watch=null;LOC.id=null;LOC.pos=null;
  if(id){if(notify)post('/api/chat/location/stop',{chatId:CP.id,id:id}).catch(function(){});var c=CP.cards[id];if(c){c.m.data=Object.assign({},c.m.data,{live:false});forceRefresh(c.m);}}}
@@ -5674,7 +5674,7 @@ document.addEventListener('click',async function(e){
  var btn=t.closest('[data-role=pay],[data-role=paid]');
  if(!btn){var b2=t.closest('#cpMsgs .m.me,#cpMsgs .m.them');if(b2&&!t.closest('a,button,input')&&b2.dataset.mid&&!isNaN(b2.dataset.mid)){var was=b2.classList.contains('sel');[].forEach.call(document.querySelectorAll('#cpMsgs .m.sel'),function(n){n.classList.remove('sel')});if(!was)b2.classList.add('sel');}return;}
  var cardEl=btn.closest('.m.card'),id=Object.keys(CP.cards).filter(function(k){return CP.cards[k].el===cardEl})[0];if(!id)return;
- var d=CP.cards[id].m.data||{},isPay=btn.getAttribute('data-role')==='pay',oldTxt=btn.textContent;var confirmation=(cardEl.querySelector('[data-role=confirmation]')||{}).value||'';if(!isPay&&confirmation.trim().length<10){sysMsg('Please paste the full M-Pesa confirmation message before submitting.');return;}btn.disabled=true;
+ var d=CP.cards[id].m.data||{},isPay=btn.getAttribute('data-role')==='pay',oldTxt=btn.textContent;var confirmation=(cardEl.querySelector('[data-role=confirmation]')||{}).value||'';if(!isPay&&confirmation.trim().length<10){sysMsg('Please paste the full M-Pesa confirmation message before submitting.');return;}if(!isPay){var validationNote=document.querySelector('#cpMsgs .m.st[data-local-validation="1"]');if(validationNote)validationNote.remove();}btn.disabled=true;
  // the card turns to the attention colour the moment the customer taps Pay
  if(isPay){cardEl.classList.remove('ps-idle');cardEl.classList.add('ps-wait');btn.textContent='Sending request…';}
  var revert=function(){btn.disabled=false;btn.textContent=oldTxt;cardEl.classList.remove('ps-wait');cardEl.classList.add('ps-idle');};
