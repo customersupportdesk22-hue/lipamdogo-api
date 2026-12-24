@@ -5259,17 +5259,19 @@ openProductPage=function(id){
   '🚚 <strong>Free Delivery Countrywide</strong> — Delivered within 24hrs countrywide.',
   '💰 <strong>Flexible Payment Plans</strong> — Pay the balance in easy weekly installments.'][i]});
  var prot=document.querySelector('.lmd-plan-head .protect');if(prot)prot.textContent=phone?'Device Protection included':'Free 24hrs delivery';
- var tt=[].filter.call(document.querySelectorAll('#productPage .pp-section-title'),function(e){return /Trending/.test(e.textContent)})[0];
- if(phone){if(tt)tt.textContent='Trending Smartphones';return;}
- var rows=lmdProductRows([['Display',p.screen],['Camera',p.camera],['Front Camera',p.front_camera||p.front],['Storage',p.storage],['RAM',p.ram],['Chipset',p.chipset],['Battery',p.battery],['Software',p.os],['Network',p.network],['Colours',p.colours]]);
- var list=document.getElementById('ppSpecsList');list.innerHTML=rows;list.style.display=rows?'':'none';
- var full=lmdProductRows([['Brand',p.brand],['Category',p.category||k],['Display',p.screen],['Camera',p.camera],['Front Camera',p.front_camera||p.front],['Storage',p.storage],['RAM',p.ram],['Chipset',p.chipset],['Battery',p.battery],['Software',p.os],['Network',p.network],['Colours',p.colours]]);
- lmdSetProductSection('ppSpecsFull',full);
- var desc=String(p.description||'').trim();document.getElementById('ppDescription').textContent=desc;document.getElementById('descAccordion').style.display=desc?'':'none';
- document.getElementById('camSection').style.display='none';
- if(tt)tt.textContent='More '+k;
- var more=(CATEGORIES[k]||[]).filter(function(x){return x.id!==p.id}).slice(0,6);
- document.getElementById('ppTrending').innerHTML=more.map(function(t){return '<div class="trend-item" onclick="openProductPage('+t.id+')"><div class="timg"><img src="'+t.img+'" alt="" onerror="this.style.display=\'none\'"></div><div class="tbody"><div class="tname">'+t.name+'</div><div class="tnew">KSh '+t.price.toLocaleString()+'</div></div></div>'}).join('')||'';
+  var tt=[].filter.call(document.querySelectorAll('#productPage .pp-section-title'),function(e){return /Trending|More /.test(e.textContent)})[0];
+  if(tt)tt.textContent='You May Also Like';
+  var mixed=allProducts().filter(function(x){return String(x.id)!==String(p.id)});
+  for(var mi=mixed.length-1;mi>0;mi--){var mj=Math.floor(Math.random()*(mi+1)),tmp=mixed[mi];mixed[mi]=mixed[mj];mixed[mj]=tmp;}
+  var more=mixed.slice(0,8);
+  document.getElementById('ppTrending').innerHTML=more.map(function(t){return '<div class="trend-item" onclick="openProductPage('+t.id+')"><div class="timg"><img src="'+t.img+'" alt="" onerror="this.style.display=\\'none\\'"></div><div class="tbody"><div class="tname">'+t.name+'</div><div class="tnew">KSh '+Number(t.price||0).toLocaleString()+'</div></div></div>'}).join('');
+  if(phone)return;
+  var rows=lmdProductRows([['Display',p.screen],['Camera',p.camera],['Front Camera',p.front_camera||p.front],['Storage',p.storage],['RAM',p.ram],['Chipset',p.chipset],['Battery',p.battery],['Software',p.os],['Network',p.network],['Colours',p.colours]]);
+  var list=document.getElementById('ppSpecsList');list.innerHTML=rows;list.style.display=rows?'':'none';
+  var full=lmdProductRows([['Brand',p.brand],['Category',p.category||k],['Display',p.screen],['Camera',p.camera],['Front Camera',p.front_camera||p.front],['RAM',p.ram],['Storage',p.storage],['Chipset',p.chipset],['Battery',p.battery],['Software',p.os],['Network',p.network],['Colours',p.colours]]);
+  lmdSetProductSection('ppSpecsFull',full);
+  var desc=String(p.description||'').trim();document.getElementById('ppDescription').textContent=desc;document.getElementById('descAccordion').style.display=desc?'':'none';
+  document.getElementById('camSection').style.display='none';
 };
 // ===== price breakdown on cards + product page =====
 function adminDep(p){var d=Number(p.deposit)||0,pr=Number(p.price)||0;return d>0&&d<pr?d:Math.round(pr*0.4);}
