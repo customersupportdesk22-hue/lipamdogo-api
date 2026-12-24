@@ -5391,6 +5391,7 @@ openProductPage=function(id){_opp3(id);
 .pcard.ps-wait .pc-big{color:#8a4b00}
 .pcard.ps-wait .pc-wait{background:#ffecb3;border-color:#ffb300;color:#6d4c00}
 .pc-pb{margin-top:8px;padding-top:8px;border-top:1px dashed #d9a400}
+.pc-account{margin-top:10px;padding:10px 12px;background:#fff;border:1px solid #cbd5d1;border-radius:10px;text-align:center}.pc-account-label{font-size:12px;font-weight:800;letter-spacing:.5px;color:#16823b;margin-bottom:6px}.pc-account-value{font-size:20px;font-weight:900;letter-spacing:.4px;color:#0f2a4a;overflow-wrap:anywhere}.pc-account .pc-cp{margin:8px 0 0;padding:6px 13px;font-size:12px;border-radius:8px}
 @keyframes pcPulse{50%{box-shadow:0 0 0 7px rgba(255,152,0,.08)}}
 /* receipt: delivery truck, call notice, QR code */
 .rc-deliv{display:flex;align-items:center;gap:10px;margin-top:10px;padding:10px 12px;border-radius:10px;background:#f4f7fb;border:1px solid #e3e8ef}
@@ -5536,7 +5537,7 @@ function cardHtml(m){
  if(m.type==='payment'){
   var ps=payState(m),isPb=String(d.accountLabel||'').toLowerCase()==='paybill',num=String(d.number||'');
   if(ps==='ok')return '<div class="pc-top"><span>Payment details</span><i>PAID</i></div><div class="pc-bd"><div class="pc-ok">Payment received. Thank you.</div></div>';
-  var acc=d.account?'<div class="pc-row"><span>Account number</span><b>'+X(d.account)+' <button class="pc-cp" data-copy="'+X(d.account)+'">Copy</button></b></div>':'';
+  var acc=d.account?'<div class="pc-account"><div class="pc-account-label">ACCOUNT NUMBER</div><div class="pc-account-value">'+X(d.account)+'</div><button class="pc-cp" data-copy="'+X(d.account)+'">Copy account number</button></div>':'';
   var payNumber=isPb&&/^\d{6}$/.test(num)?'<div class="pc-pb"><div style="font-size:12px;font-weight:800;color:#16823b;margin-bottom:7px">PAYBILL NUMBER</div><div style="display:flex;gap:7px;justify-content:center;margin:6px 0 10px">'+num.split('').map(function(n){return '<span style="width:38px;height:44px;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid #cbd5d1;border-radius:7px;font-size:22px;font-weight:900;color:#16823b">'+n+'</span>'}).join('')+'</div><div style="text-align:center"><button class="pc-cp" data-copy="'+X(num)+'">Copy Paybill number</button></div></div>':'<div class="pc-row"><span>'+X(d.accountLabel)+'</span><b>'+X(num)+' <button class="pc-cp" data-copy="'+X(num)+'">Copy</button></b></div>';
   return '<div class="pc-top"><span> LIPA NA M-PESA</span><i>'+(ps==='wait'?'CHECKING':'PAYBILL')+'</i></div><div class="pc-bd"><div style="font-weight:800;color:#16823b;font-size:13px;margin-bottom:4px">Safaricom M-Pesa payment</div><div class="pc-big">'+K(d.amount)+'</div>'+payNumber+acc+
    (d.showAccountName&&d.name?'<div class="pc-row"><span>Account name</span><b>'+X(d.name)+'</b></div>':'')+
