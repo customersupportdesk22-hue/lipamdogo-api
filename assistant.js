@@ -4,23 +4,37 @@
 const { generateText } = require('./gemini');
 
 module.exports = function createAssistant({ pool, flow }) {
-  const DEBOUNCE_MS = 4000, HUMAN_PAUSE_MS = 10 * 60 * 1000, HOURLY_LIMIT = 30;
+  const DEBOUNCE_MS = 1500, HUMAN_PAUSE_MS = 10 * 60 * 1000, HOURLY_LIMIT = 30;
+  const CATALOG_CACHE_MS = 30 * 1000;
   const timers = new Map(), running = new Set(), sentLog = new Map();
+  let catalogCache = '', catalogCacheAt = 0, catalogPending = null;
   const warn = (...a) => console.error('[assistant]', ...a);
   const enabled = () => !!process.env.GEMINI_API_KEY && String(process.env.AI_ASSISTANT || 'on').toLowerCase() !== 'off';
   const state = { lastOk: 0, lastError: '', lastErrorAt: 0, replies: 0 };
 
   async function catalog() {
-    const r = await pool.query('SELECT id, name, brand, price, deposit, sold_out FROM products WHERE sold_out = false ORDER BY id DESC LIMIT 80');
-    const out = [];
-    for (const p of r.rows) {
-      try {
-        const q = await flow.priceItems([{ id: p.id, qty: 1 }]);
-        const it = q.items[0];
-        out.push(it.id + '|LMD-' + String(it.id).padStart(4, '0') + '|' + it.name + (it.brand ? ' (' + it.brand + ')' : '') + '|price ' + it.price + '|deposit ' + it.deposit);
-      } catch (e) { /* skip */ }
-    }
-    return out.join('\n');
+    const now = Date.now();
+    if (catalogCache && now - catalogCacheAt < CATALOG_CACHE_MS) return catalogCache;
+    if (catalogPending) return catalogPending;
+    catalogPending = (async () => {
+      const r = await pool.query('SELECT id FROM products WHERE sold_out = false ORDER BY id DESC LIMIT 80');
+      if (!r.rows.length) {
+        catalogCache = '';
+        catalogCacheAt = Date.now();
+        return catalogCache;
+      }
+      // Price the full catalogue in one batch instead of one database round-trip per product.
+      const priced = await flow.priceItems(r.rows.map(p => ({ id: p.id, qty: 1 })));
+      const out = priced.items.map(it =>
+        it.id + '|LMD-' + String(it.id).padStart(4, '0') + '|' + it.name +
+        (it.brand ? ' (' + it.brand + ')' : '') + '|price ' + it.price + '|deposit ' + it.deposit
+      );
+      catalogCache = out.join('\\n');
+      catalogCacheAt = Date.now();
+      return catalogCache;
+    })();
+    try { return await catalogPending; }
+    finally { catalogPending = null; }
   }
 
   function toContents(rows) {
